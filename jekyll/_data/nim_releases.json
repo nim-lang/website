@@ -1,4 +1,59 @@
 {
+  "2.4.4": {
+    "linux_arm64": {
+      "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-4-fb70e19b9ad56e973408e95ddbf90eced9c41ce9/nim-2.4.4-linux_arm64.tar.xz",
+      "digest": "sha256:b951de829180147c75f53cc253b0e10129a538d986de26d11096412612df879b",
+      "updated": "2026-12-14T06:18:55Z",
+      "nimlang_url": "https://nim-lang.org/download/nim-2.4.4-linux_arm64.tar.xz"
+    },
+    "linux_armv7l": {
+      "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-4-fb70e19b9ad56e973408e95ddbf90eced9c41ce9/nim-2.4.4-linux_armv7l.tar.xz",
+      "digest": "sha256:4cb83bdb4d603cf6d31f1976934bc3254d20ff3dec717b7cbe8d211549c70173",
+      "updated": "2026-12-14T08:45:26Z",
+      "nimlang_url": "https://nim-lang.org/download/nim-2.4.4-linux_armv7l.tar.xz"
+    },
+    "linux_x32": {
+      "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-4-fb70e19b9ad56e973408e95ddbf90eced9c41ce9/nim-2.4.4-linux_x32.tar.xz",
+      "digest": "sha256:5384c0a11385a1f105e4c3f441cad9574bc49a50299434792004103654610b02",
+      "updated": "2026-12-14T06:26:50Z",
+      "nimlang_url": "https://nim-lang.org/download/nim-2.4.4-linux_x32.tar.xz"
+    },
+    "linux_x64": {
+      "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-4-fb70e19b9ad56e973408e95ddbf90eced9c41ce9/nim-2.4.4-linux_x64.tar.xz",
+      "digest": "sha256:8b6b8f7c633d2dd90051dbf22ab3b7cbac24a59d33dcf9a6426dceac2ac4ecd2",
+      "updated": "2026-12-14T06:26:57Z",
+      "nimlang_url": "https://nim-lang.org/download/nim-2.4.4-linux_x64.tar.xz"
+    },
+    "macosx_arm64": {
+      "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-4-fb70e19b9ad56e973408e95ddbf90eced9c41ce9/nim-2.4.4-macosx_arm64.tar.xz",
+      "digest": "sha256:5b68349437c9fad75e567863e0f0a5932829fd17a1dd40241cf78ab884056890",
+      "updated": "2026-12-14T06:22:47Z",
+      "nimlang_url": "https://nim-lang.org/download/nim-2.4.4-macosx_arm64.tar.xz"
+    },
+    "macosx_x64": {
+      "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-4-fb70e19b9ad56e973408e95ddbf90eced9c41ce9/nim-2.4.4-macosx_x64.tar.xz",
+      "digest": "sha256:d1466f9227667db62a19b01c4c7511c803186c30ef4b7ad9d1d632143e91887b",
+      "updated": "2026-12-14T06:40:45Z",
+      "nimlang_url": "https://nim-lang.org/download/nim-2.4.4-macosx_x64.tar.xz"
+    },
+    "windows_x32": {
+      "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-4-fb70e19b9ad56e973408e95ddbf90eced9c41ce9/nim-2.4.4-windows_x32.zip",
+      "digest": "sha256:221dad6392245fc16ee7b1c4988eed72c4adb303f01c33fa9fa4bf34ed303938",
+      "updated": "2026-12-14T06:51:59Z",
+      "nimlang_url": "https://nim-lang.org/download/nim-2.4.4_x32.zip"
+    },
+    "windows_x64": {
+      "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-4-fb70e19b9ad56e973408e95ddbf90eced9c41ce9/nim-2.4.4-windows_x64.zip",
+      "digest": "sha256:72e44ea4d7e8f93211aa5e4e3f339eda1404f0d557691cf1934aac89e99909ea",
+      "updated": "2026-12-14T06:54:59Z",
+      "nimlang_url": "https://nim-lang.org/download/nim-2.4.4_x64.zip"
+    },
+    "source_tar": {
+      "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-4-fb70e19b9ad56e973408e95ddbf90eced9c41ce9/nim-2.4.4.tar.xz",
+      "digest": "sha256:cbca6a1e440c2b76bd79ba0de4930c7095431609f916c99835a96eb9d67418f0",
+      "updated": "2026-12-14T05:58:46Z"
+    }
+  },
   "2.4.2": {
     "linux_arm64": {
       "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-11-13-version-2-4-b27dcb4f70883978e984e427cc24b64eeb7c875f/nim-2.4.2-linux_arm64.tar.xz",
@@ -95,6 +150,61 @@
       "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-10-28-version-2-4-14991af742d0833503741fd9a0918133d1bcf8a4/nim-2.4.0.tar.xz",
       "digest": "sha256:4fa00853bc6ac92ebdd924d8e2ce42509d3f708d76a3ffcc034e16288e0e0325",
       "updated": "2026-10-28T05:25:56Z"
+    }
+  },
+  "2.2.16": {
+    "linux_arm64": {
+      "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-2-67431dd864330c76f1e2de2c2539e2dc97ff4380/nim-2.2.16-linux_arm64.tar.xz",
+      "digest": "sha256:c0926f756ebdee02254567d9467452a101b1d544f07022ab64d7f3c38c33ee95",
+      "updated": "2026-12-14T06:11:36Z",
+      "nimlang_url": "https://nim-lang.org/download/nim-2.2.16-linux_arm64.tar.xz"
+    },
+    "linux_armv7l": {
+      "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-2-67431dd864330c76f1e2de2c2539e2dc97ff4380/nim-2.2.16-linux_armv7l.tar.xz",
+      "digest": "sha256:277cb16b99ac4c25f08637fb149ea8924c1a6229e914b603543f1329f1d51d32",
+      "updated": "2026-12-14T09:07:03Z",
+      "nimlang_url": "https://nim-lang.org/download/nim-2.2.16-linux_armv7l.tar.xz"
+    },
+    "linux_x32": {
+      "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-2-67431dd864330c76f1e2de2c2539e2dc97ff4380/nim-2.2.16-linux_x32.tar.xz",
+      "digest": "sha256:862cd0b4586a7bcf81208010e5b0ac053fa7429d153f157df7e1de8d9f098e6d",
+      "updated": "2026-12-14T06:11:06Z",
+      "nimlang_url": "https://nim-lang.org/download/nim-2.2.16-linux_x32.tar.xz"
+    },
+    "linux_x64": {
+      "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-2-67431dd864330c76f1e2de2c2539e2dc97ff4380/nim-2.2.16-linux_x64.tar.xz",
+      "digest": "sha256:6655571bbf2e5f89d8ca7ff5b0125ada7da8a87476f48df6070a26ea873b6ea1",
+      "updated": "2026-12-14T06:25:04Z",
+      "nimlang_url": "https://nim-lang.org/download/nim-2.2.16-linux_x64.tar.xz"
+    },
+    "macosx_arm64": {
+      "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-2-67431dd864330c76f1e2de2c2539e2dc97ff4380/nim-2.2.16-macosx_arm64.tar.xz",
+      "digest": "sha256:cb4108d0ef533e9265b53ef26f1cca69d0e849134400be7b6dbcc1a6ebd66b83",
+      "updated": "2026-12-14T06:25:46Z",
+      "nimlang_url": "https://nim-lang.org/download/nim-2.2.16-macosx_arm64.tar.xz"
+    },
+    "macosx_x64": {
+      "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-2-67431dd864330c76f1e2de2c2539e2dc97ff4380/nim-2.2.16-macosx_x64.tar.xz",
+      "digest": "sha256:48419698d7feeac9645bac33c614c727147e7dc3b59e164c3da5bf6ef0aac76a",
+      "updated": "2026-12-14T06:19:25Z",
+      "nimlang_url": "https://nim-lang.org/download/nim-2.2.16-macosx_x64.tar.xz"
+    },
+    "windows_x32": {
+      "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-2-67431dd864330c76f1e2de2c2539e2dc97ff4380/nim-2.2.16-windows_x32.zip",
+      "digest": "sha256:09d46a10e562480a7485fb53c4987266b8854075a5de774d8a127198324a3bec",
+      "updated": "2026-12-14T06:30:03Z",
+      "nimlang_url": "https://nim-lang.org/download/nim-2.2.16_x32.zip"
+    },
+    "windows_x64": {
+      "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-2-67431dd864330c76f1e2de2c2539e2dc97ff4380/nim-2.2.16-windows_x64.zip",
+      "digest": "sha256:32ab86a561074a159ba74e4bc16a0ccfe7412927267c10177cbff8d3eb2b05ee",
+      "updated": "2026-12-14T06:41:06Z",
+      "nimlang_url": "https://nim-lang.org/download/nim-2.2.16_x64.zip"
+    },
+    "source_tar": {
+      "github_url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-2-67431dd864330c76f1e2de2c2539e2dc97ff4380/nim-2.2.16.tar.xz",
+      "digest": "sha256:037fae135431946280d4fb1d94ed69efe1af54d77479fd2299679baa7f172c15",
+      "updated": "2026-12-14T05:43:01Z"
     }
   },
   "2.2.14": {
