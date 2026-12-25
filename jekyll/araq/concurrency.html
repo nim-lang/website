@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+
+<title>A new concurrency system for Nim</title>
+<link rel="stylesheet" href="style/blog.css?dummy=here3">
+
+<meta property="og:title" content="A new concurrency system for Nim" />
+<meta property="og:site_name" content="Nim Programming Language Personal Blog" />
+<meta property="og:type" content="website" />
+
+</head>
+<body>
+<div class="document" id="container">
+
+<header>
+    <h1 class="title">Araq's Musings</h1>
+</header>
+
+
+<div id="main" role="main">
+  
+<h1 id="a-new-concurrency-system-for-nim">A new concurrency system for Nim</h1><p><strong>Warning: The information presented here is severely outdated.</strong> Nim's concurrency is now based on different mechanisms (scope based memory management and destructors).</p>
+
+<h2 id="part-1">Part 1</h2><p><em>2013-06-22</em></p>
+<blockquote><p>Wie man sich bettet, so ruht man.</p></blockquote>
+<p>There are 2 competing paradigms when it comes to concurrency/parallelism: Shared memory and message passing. Arguably shared memory is about parallelism and message passing is about concurrency but these terms are not well defined as far as I know.</p>
+<p>In theory these 2 paradigms have been shown to be isomorphic: You can simulate shared memory via message passing (which is what modern hardware does, to some extent) and you can simulate message passing via shared memory.</p>
+<p>In practice the differences are vast: Synchronization mechanisms for shared memory include locks, lock free low level solutions like &quot;compare and swap&quot; or transactional memory.</p>
+<p>For message passing the question arises what to <em>do</em> with the message to ensure safety: If it is immutable then you don't need to copy it since every access is safe by design. Otherwise you need to perform a deep copy of the message or ensure unique ownership by some other means. (Move semantics help to ensure uniqueness.)</p>
+<p>For real CPU efficiency on commodity hardware shared memory is unavoidable. Message passing doesn't cut it and ultimately doesn't address the same problems. (<a class="reference external" href="http://www.yosefk.com/blog/parallelism-and-concurrency-need-different-tools.html">http://www.yosefk.com/blog/parallelism-and-concurrency-need-different-tools.html</a>) Also shared <em>mutable</em> memory is unavoidable in a systems programming context.</p>
+<p>There are basically 2 ways to manage shared mutable memory: locks or software transactional memory (STM). I treat &quot;lock free datastructures&quot; the same as &quot;locks&quot; for reasons that will become obvious later. Most STM implementations require locks under the hood so it's important to get locks right.</p>
+<p>So which problems does lock based programming have? It's prone to deadlocks and data races. STM helps to deal with deadlocks but doesn't help with data races. Unfortunately races are the harder problem to solve.</p>
+
+<h1 id="deadlocks">Deadlocks</h1><p>We start with focussing on deadlocks: How can a deadlock occur? 2 threads fight for 2 locks where each already holds one lock. (Note: I use the term &quot;thread&quot; for an abstract notion of CPU/thread/actor here.) There are variations of this situation with more threads and locks but all the solutions we will look at here deal with all of them.</p>
+<p>There are also other ways deadlocks can be produced that involve reader/writer locks or condition variables but I focus on traditional locking here.</p>
+
+<h2 id="solutions">Solutions</h2><ol class="simple"><li>Deadlock <em>detection</em> at runtime and aborting. This doesn't solve much. Who knows what to do if a deadlock is detected? The process can be terminated but this is unsatisfying: Bugs related to concurrency can be hard to reproduce and may survive testing. In a production environment a process failing due to a detected deadlock is barely an improvement over a process hanging due to a deadlock.</li>
+<li>Deadlock <em>avoidance</em> at runtime. This is actually very easy to implement; in fact even version 0.9.0 of Nim had an implementation of it: Before acquiring a lock every acquired lock is released and re-acquired in a fixed order. This way no deadlock can happen. Unfortunately this implements the wrong semantics:<pre class="listing"><span class="Identifier">lock</span> <span class="Identifier">a</span><span class="Punctuation">:</span>
+  <span class="Keyword">var</span> <span class="Identifier">x</span> <span class="Operator">=</span> <span class="Identifier">readFrom</span><span class="Punctuation">(</span><span class="Identifier">a</span><span class="Punctuation">)</span>
+  <span class="Identifier">lock</span> <span class="Identifier">b</span><span class="Punctuation">:</span>
+    <span class="Identifier">b</span> <span class="Operator">=</span> <span class="Identifier">x</span></pre><p>If the lock 'a' is silently re-acquired in the &quot;lock b&quot; statement, 'x' needs to be re-read for consistency.</p>
+</li>
+<li>Deadlock avoidance at compiletime. This is what the new scheme implements.</li>
+</ol>
+
+<h2 id="static-deadlock-freedom">Static deadlock freedom</h2><p>Nim's deadlock avoidance is based on the classical idea of using explicit lock hierarchies. We use Nim's effect system to ensure at compiletime that the lock order is adhered to. Locks of the same lock level need to be acquired <em>at the same time</em> with a <em>multi lock</em> statement.</p>
+<p>This is easily implemented by acquiring the locks in the order that their memory addresses suggest. For the very common case of acquiring 2 locks the implementation looks like:</p>
+<pre class="listing"><span class="Keyword">template</span> <span class="Identifier">lock</span><span class="Punctuation">(</span><span class="Identifier">a</span><span class="Punctuation">,</span> <span class="Identifier">b</span><span class="Punctuation">:</span> <span class="Keyword">ptr</span> <span class="Identifier">TLock</span><span class="Punctuation">;</span> <span class="Identifier">body</span><span class="Punctuation">:</span> <span class="Identifier">stmt</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Keyword">if</span> <span class="Keyword">cast</span><span class="Punctuation">[</span><span class="Identifier">TAddress</span><span class="Punctuation">]</span><span class="Punctuation">(</span><span class="Identifier">a</span><span class="Punctuation">)</span> <span class="Operator">&lt;</span> <span class="Keyword">cast</span><span class="Punctuation">[</span><span class="Identifier">TAddress</span><span class="Punctuation">]</span><span class="Punctuation">(</span><span class="Identifier">b</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+    <span class="Identifier">pthread_mutex_lock</span><span class="Punctuation">(</span><span class="Identifier">a</span><span class="Punctuation">)</span>
+    <span class="Identifier">pthread_mutex_lock</span><span class="Punctuation">(</span><span class="Identifier">b</span><span class="Punctuation">)</span>
+  <span class="Keyword">else</span><span class="Punctuation">:</span>
+    <span class="Identifier">pthread_mutex_lock</span><span class="Punctuation">(</span><span class="Identifier">b</span><span class="Punctuation">)</span>
+    <span class="Identifier">pthread_mutex_lock</span><span class="Punctuation">(</span><span class="Identifier">a</span><span class="Punctuation">)</span>
+  <span class="Keyword">try</span><span class="Punctuation">:</span>
+    <span class="Identifier">body</span>
+  <span class="Keyword">finally</span><span class="Punctuation">:</span>
+    <span class="Identifier">pthread_mutex_unlock</span><span class="Punctuation">(</span><span class="Identifier">a</span><span class="Punctuation">)</span>
+    <span class="Identifier">pthread_mutex_unlock</span><span class="Punctuation">(</span><span class="Identifier">b</span><span class="Punctuation">)</span></pre><p>So that's the price to pay for deadlock freedom: A single additional check at runtime that is likely to be predicted easily! (In fact, depending on the CPU architecture, it can be implemented with a <em>conditional move</em> operation.)</p>
+<p>There are 2 ways to define the hierarchy: By a partial order or by a total order. We simply assign a numeric level to every lock and so gain a total order. Using a numeric level makes things slightly easier to implement and also slightly more flexible:</p>
+<pre class="listing"><span class="Keyword">type</span>
+  <span class="Identifier">LevelA</span> <span class="Operator">=</span> <span class="Identifier">TLock</span><span class="Punctuation">[</span><span class="DecNumber">10</span><span class="Punctuation">]</span> <span class="Comment"># leave a gap in case a new abstraction layer is found</span>
+  <span class="Identifier">LevelB</span> <span class="Operator">=</span> <span class="Identifier">TLock</span><span class="Punctuation">[</span><span class="DecNumber">20</span><span class="Punctuation">]</span> <span class="Comment"># some day</span></pre><p>The rules the compiler enforces are:</p>
+<ol class="simple"><li>When holding a lock at level L one can only acquire new locks of levels &lt; N.</li>
+<li>Multiple locks at the same level must be acquired at the same time via a multi lock.</li>
+</ol>
+<p>The compiler tracks lock levels just like it tracks exceptions except that exceptions can be <em>consumed</em> and locks cannot:</p>
+<pre class="listing"><span class="Keyword">var</span>
+  <span class="Identifier">A</span><span class="Punctuation">:</span> <span class="Identifier">LevelA</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">foo</span><span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">locks</span><span class="Punctuation">:</span> <span class="Punctuation">[</span><span class="DecNumber">10</span><span class="Punctuation">]</span><span class="Operator">.</span><span class="Punctuation">}</span> <span class="Operator">=</span>
+  <span class="Identifier">aquire</span><span class="Punctuation">(</span><span class="Identifier">A</span><span class="Punctuation">)</span>
+  <span class="Operator">...</span>
+  <span class="Comment"># Note: the fact that we 'release' A here is irrelevant:</span>
+  <span class="Identifier">release</span><span class="Punctuation">(</span><span class="Identifier">A</span><span class="Punctuation">)</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">bar</span><span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">raises</span><span class="Punctuation">:</span> <span class="Punctuation">[</span><span class="Punctuation">]</span><span class="Operator">.</span><span class="Punctuation">}</span> <span class="Operator">=</span>
+  <span class="Keyword">try</span><span class="Punctuation">:</span>
+    <span class="Keyword">raise</span> <span class="Identifier">newException</span><span class="Punctuation">(</span><span class="Identifier">EIO</span><span class="Punctuation">,</span> <span class="StringLit">&quot;IO&quot;</span><span class="Punctuation">)</span>
+  <span class="Keyword">except</span> <span class="Identifier">EIO</span><span class="Punctuation">:</span>
+    <span class="Identifier">echo</span> <span class="StringLit">&quot;Note: effect has been consumed!&quot;</span></pre>
+<h1 id="data-races">Data races</h1><p>In practice race conditions are the much harder problem than deadlocks. The reason for this is that often the programmer is not even aware of what is shared and thus doesn't write the required synchronization operations. <em>Too few</em> locks are the problem in the real world. Nim fights the problem by marking everything that is shared explicitly &quot;shared&quot; in its type system:</p>
+<pre class="listing"><span class="Keyword">type</span>
+  <span class="Identifier">SharedIntPtr</span> <span class="Operator">=</span> <span class="Identifier">shared</span> <span class="Keyword">ptr</span> <span class="Identifier">int</span></pre><p>A data race is basically when 2 threads access the same memory location where at least one thread performs a write operation. This can only happen if the access is not protected by a lock.</p>
+<p>Thus <tt class="docutils literal"><span class="pre">shared</span></tt> pointers cannot be dereferenced if they are not in some <tt class="docutils literal"><span class="pre">lock</span></tt> environment. Preventing dereferencing prevents both read and write accesses which is exactly what a traditional lock guards against and so it's a perfect match:</p>
+<pre class="listing"><span class="Keyword">var</span> <span class="Identifier">sv</span><span class="Punctuation">:</span> <span class="Identifier">SharedIntPtr</span>
+<span class="Keyword">var</span> <span class="Identifier">X</span><span class="Punctuation">:</span> <span class="Identifier">TLock</span>
+
+<span class="Comment"># thread A:</span>
+<span class="Identifier">lock</span> <span class="Identifier">X</span><span class="Punctuation">:</span>
+  <span class="Identifier">sv</span><span class="Punctuation">[</span><span class="Punctuation">]</span> <span class="Operator">=</span> <span class="DecNumber">12</span>
+
+<span class="Comment"># thread B:</span>
+<span class="Identifier">lock</span> <span class="Identifier">X</span><span class="Punctuation">:</span>
+  <span class="Identifier">echo</span> <span class="Identifier">sv</span><span class="Punctuation">[</span><span class="Punctuation">]</span></pre><p>However, a <tt class="docutils literal"><span class="pre">lock</span></tt> environment does not suffice; in order to get consistent results you need to acquire the <em>proper</em> lock and not simply <em>some</em> lock:</p>
+<pre class="listing"><span class="Keyword">var</span> <span class="Identifier">sv</span><span class="Punctuation">:</span> <span class="Identifier">SharedIntPtr</span>
+<span class="Keyword">var</span> <span class="Identifier">X</span><span class="Punctuation">,</span> <span class="Identifier">Y</span><span class="Punctuation">:</span> <span class="Identifier">TLock</span>
+
+<span class="Comment"># thread A</span>
+<span class="Identifier">lock</span> <span class="Identifier">X</span><span class="Punctuation">:</span>
+  <span class="Identifier">sv</span><span class="Punctuation">[</span><span class="Punctuation">]</span> <span class="Operator">=</span> <span class="DecNumber">12</span>
+
+<span class="Comment"># thread B</span>
+<span class="Comment"># ouch! doesn't help, uses the wrong lock!</span>
+<span class="Identifier">lock</span> <span class="Identifier">Y</span><span class="Punctuation">:</span>
+  <span class="Identifier">echo</span> <span class="Identifier">sv</span><span class="Punctuation">[</span><span class="Punctuation">]</span></pre><p>(BTW Java's design encourages this scenario! Java's <tt class="docutils literal"><span class="pre">syncronized</span></tt> keyword sometimes acts on the class's lock and sometimes on the object instance's lock!)</p>
+<p>Most of the complexity in type systems that statically prevent data races stems from the fact that shared data needs a particular lock. So <tt class="docutils literal"><span class="pre">shared</span></tt> alone doesn't cut it and <tt class="docutils literal"><span class="pre">shared[L]</span></tt> needs to be introduced where <tt class="docutils literal"><span class="pre">L</span></tt> somehow describes the lock that protects the shared memory region. As usual this form of type parametization is viral and needs to be taken into account everywhere: For instance, functions over shared pointers become parametrized too.</p>
+<p>Lock parametrization leads to something like:</p>
+<pre class="listing"><span class="Keyword">type</span>
+  <span class="Identifier">SharedIntPtr</span><span class="Punctuation">[</span><span class="Identifier">L</span><span class="Punctuation">]</span> <span class="Operator">=</span> <span class="Identifier">shared</span><span class="Punctuation">[</span><span class="Identifier">L</span><span class="Punctuation">]</span> <span class="Keyword">ptr</span> <span class="Keyword">object</span>
+    <span class="Identifier">value</span><span class="Punctuation">:</span> <span class="Identifier">int</span>
+    <span class="Identifier">protection</span><span class="Punctuation">:</span> <span class="Identifier">L</span>
+<span class="Keyword">var</span>
+  <span class="Identifier">sv</span><span class="Punctuation">:</span> <span class="Identifier">SharedIntPtr</span><span class="Punctuation">[</span><span class="Identifier">TLock</span><span class="Punctuation">]</span>
+
+<span class="Comment"># thread A</span>
+<span class="Identifier">lock</span> <span class="Identifier">sv</span><span class="Punctuation">:</span>
+  <span class="Identifier">sv</span><span class="Punctuation">[</span><span class="Punctuation">]</span> <span class="Operator">=</span> <span class="DecNumber">12</span>
+
+<span class="Comment"># thread B</span>
+<span class="Comment"># yay, safe:</span>
+<span class="Identifier">lock</span> <span class="Identifier">sv</span><span class="Punctuation">:</span>
+  <span class="Identifier">echo</span> <span class="Identifier">sv</span><span class="Punctuation">[</span><span class="Punctuation">]</span></pre><p>We need some more magic here to map the field <tt class="docutils literal"><span class="pre">protection</span></tt> to the lock <tt class="docutils literal"><span class="pre">L</span></tt> so that the <tt class="docutils literal"><span class="pre">lock sv</span></tt> statement is correctly expanded to <tt class="docutils literal"><span class="pre">aquire(sv[].protection); ...</span></tt> Many languages make the lock implicit for reasons like this, for example in Java every oject has its own associated lock. This is potentially wasteful (most objects will never be locked) and is an unacceptable solution for systems programming which is about exposing low level implementation details.</p>
+<p>Apart from the resulting type system complexity this solution has the serious drawback that it cannot express various forms of <em>striped locks</em> (it can express some forms though):</p>
+<pre class="listing"><span class="Comment"># idea: use 1 lock for 8 enties in the 'data' array:</span>
+<span class="Keyword">type</span>
+  <span class="Identifier">SharedStuff</span><span class="Punctuation">[</span><span class="Identifier">L</span><span class="Punctuation">]</span> <span class="Operator">=</span> <span class="Identifier">shared</span><span class="Punctuation">[</span><span class="Identifier">L</span><span class="Punctuation">]</span> <span class="Keyword">ptr</span> <span class="Keyword">object</span>
+    <span class="Identifier">data</span><span class="Punctuation">:</span> <span class="Identifier">array</span><span class="Punctuation">[</span><span class="DecNumber">64</span><span class="Punctuation">,</span> <span class="Identifier">int</span><span class="Punctuation">]</span>
+    <span class="Identifier">locks</span><span class="Punctuation">:</span> <span class="Identifier">array</span><span class="Punctuation">[</span><span class="DecNumber">8</span><span class="Punctuation">,</span> <span class="Identifier">L</span><span class="Punctuation">]</span>
+
+<span class="Keyword">var</span>
+  <span class="Identifier">sv</span><span class="Punctuation">:</span> <span class="Identifier">SharedStuff</span><span class="Punctuation">[</span><span class="Identifier">TLock</span><span class="Punctuation">]</span>
+
+<span class="Comment"># thread A:</span>
+<span class="Identifier">lock</span> <span class="Identifier">sv</span><span class="Punctuation">:</span> <span class="Comment"># uh oh, which lock to acquire?</span>
+  <span class="Identifier">sv</span><span class="Punctuation">[</span><span class="Punctuation">]</span><span class="Operator">.</span><span class="Identifier">data</span><span class="Punctuation">[</span><span class="DecNumber">9</span><span class="Punctuation">]</span> <span class="Operator">=</span> <span class="DecNumber">19</span></pre><p>For reasons like this Nim uses a novel approach to solve the problem: The <tt class="docutils literal"><span class="pre">lock</span></tt> statement still takes a concrete lock field but the <em>root</em> of the path leading to that field is unlocked which means that the pointer can be dereferenced (its type is transformed from <tt class="docutils literal"><span class="pre">shared ptr</span></tt> to <tt class="docutils literal"><span class="pre">ptr</span></tt>).</p>
+<p>This system requires the programmer to know which lock corresponds to which variables. In the following case we will distribute evenly the array of ints so that eight consecutive values are handled by the same lock.</p>
+<pre class="listing"><span class="Keyword">type</span>
+  <span class="Identifier">SharedStuff</span> <span class="Operator">=</span> <span class="Identifier">shared</span> <span class="Keyword">ptr</span> <span class="Keyword">object</span>
+    <span class="Identifier">data</span><span class="Punctuation">:</span> <span class="Identifier">array</span><span class="Punctuation">[</span><span class="DecNumber">64</span><span class="Punctuation">,</span> <span class="Identifier">int</span><span class="Punctuation">]</span>
+    <span class="Identifier">locks</span><span class="Punctuation">:</span> <span class="Identifier">array</span><span class="Punctuation">[</span><span class="DecNumber">8</span><span class="Punctuation">,</span> <span class="Identifier">TLock</span><span class="Punctuation">]</span>
+
+<span class="Keyword">var</span>
+  <span class="Identifier">sv</span><span class="Punctuation">:</span> <span class="Identifier">SharedStuff</span>
+
+<span class="Comment"># thread A:</span>
+<span class="Comment"># we are allowed to dereference 'sv' here, but only to access a lock!</span>
+<span class="Identifier">lock</span> <span class="Identifier">sv</span><span class="Punctuation">[</span><span class="Punctuation">]</span><span class="Operator">.</span><span class="Identifier">locks</span><span class="Punctuation">[</span><span class="DecNumber">1</span><span class="Punctuation">]</span><span class="Punctuation">:</span>
+  <span class="Comment"># ok, since the root of the path 'sv[].locks[i]' is 'sv' we are</span>
+  <span class="Comment"># allowed to dereference 'sv' here:</span>
+  <span class="Identifier">sv</span><span class="Punctuation">[</span><span class="Punctuation">]</span><span class="Operator">.</span><span class="Identifier">data</span><span class="Punctuation">[</span><span class="DecNumber">9</span><span class="Punctuation">]</span> <span class="Operator">=</span> <span class="DecNumber">19</span>
+
+<span class="Comment"># thread B</span>
+<span class="Comment"># ok, safe:</span>
+<span class="Identifier">lock</span> <span class="Identifier">sv</span><span class="Punctuation">[</span><span class="Punctuation">]</span><span class="Operator">.</span><span class="Identifier">locks</span><span class="Punctuation">[</span><span class="DecNumber">0</span><span class="Punctuation">]</span><span class="Punctuation">:</span>
+  <span class="Identifier">echo</span> <span class="Identifier">sv</span><span class="Punctuation">[</span><span class="Punctuation">]</span><span class="Operator">.</span><span class="Identifier">data</span><span class="Punctuation">[</span><span class="DecNumber">1</span><span class="Punctuation">]</span>
+
+<span class="Comment"># thread C</span>
+<span class="Comment"># ugh, bug here, since entry 9 is not protected by lock 0!</span>
+<span class="Identifier">lock</span> <span class="Identifier">sv</span><span class="Punctuation">[</span><span class="Punctuation">]</span><span class="Operator">.</span><span class="Identifier">locks</span><span class="Punctuation">[</span><span class="DecNumber">0</span><span class="Punctuation">]</span><span class="Punctuation">:</span>
+  <span class="Identifier">echo</span> <span class="Identifier">sv</span><span class="Punctuation">[</span><span class="Punctuation">]</span><span class="Operator">.</span><span class="Identifier">data</span><span class="Punctuation">[</span><span class="DecNumber">9</span><span class="Punctuation">]</span></pre><p>This solution trades expressivity for correctness: Not every possible data race is prevented. However it surely looks like a sweet trade-off. If you can ensure that each <tt class="docutils literal"><span class="pre">shared ptr</span></tt> only has 1 reachable lock (which is pretty easy to check) then it's as correct as the parametrized version but much simpler.</p>
+<p>To be completely honest I have to mention that this solution also allows for some races when it comes to lock construction/mutation as an unprotected dereference to 'sv' is allowed to access the lock itself. I consider this an edge case which does not happen in practice. In practice the shared memory is allocated and the associated locks are created before concurrent access to the memory happens.</p>
+
+<h2 id="lockfree-programming">Lockfree programming</h2><p>Lockfree programming requires not much further support in the language: A <tt class="docutils literal"><span class="pre">lockfree</span></tt> statement suffices that transforms the type from <tt class="docutils literal"><span class="pre">shared ptr</span></tt> to <tt class="docutils literal"><span class="pre">ptr</span></tt>.</p>
+<p>In other words there can be further constructs that statically work like <tt class="docutils literal"><span class="pre">lock</span></tt> but translate into very different things like:</p>
+<ul class="simple"><li>memory barriers in all their various forms,</li>
+<li>no CPU instructions at all (when you can guarantee it's a unique pointer, for example).</li>
+</ul>
+<p>So now that we've seen the basic ideas of Nim's new concurrency model, it's high time for a more formal description. Stay tuned for part 2. </p>
+
+
+
+
+<script>window.markdeepOptions = {mode: 'html'};</script>
+<script src="markdeep/markdeep.min.js"></script>
+</div>
+
+<small>Generated: 2026-05-24 15:04:21 UTC</small>
+</div>
+</body>
+</html>

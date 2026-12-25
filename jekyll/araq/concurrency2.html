@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+
+<title>A new concurrency system for Nim</title>
+<link rel="stylesheet" href="style/blog.css?dummy=here3">
+
+<meta property="og:title" content="A new concurrency system for Nim" />
+<meta property="og:site_name" content="Nim Programming Language Personal Blog" />
+<meta property="og:type" content="website" />
+
+</head>
+<body>
+<div class="document" id="container">
+
+<header>
+    <h1 class="title">Araq's Musings</h1>
+</header>
+
+
+<div id="main" role="main">
+  
+<h1 id="a-new-concurrency-system-for-nim">A new concurrency system for Nim</h1><p><strong>Warning: The information presented here is severely outdated.</strong> Nim's concurrency is now based on different mechanisms (scope based memory management and destructors).</p>
+
+<h2 id="part-2">Part 2</h2><p><em>2013-06</em></p>
+<p>Part 1 introduced the basic ideas behind Nim's concurrency model. Here in part 2 things get more formal. However you will be rewarded by a nice real world example.</p>
+
+<h1 id="about-shared">About shared</h1><p>&quot;Shared&quot; really means two different but related things:</p>
+<ol class="simple"><li>The memory is allocated on the shared memory heap and as such can live longer than the thread that allocated it. If it's GC'ed memory the GC must be able to deal with the situation that any thread could keep it alive. This is very hard to implement efficiently and is unlikely to be supported soon. The examples we have seen all used <tt class="docutils literal"><span class="pre">ptr</span></tt> and not <tt class="docutils literal"><span class="pre">ref</span></tt> for this reason.</li>
+<li>The memory is protected/guarded by some lock and this lock needs to be acquired for safe access.</li>
+</ol>
+<p>It is essential to clearly differentiate between (1) and (2) in the terminology: &quot;shared&quot; then means &quot;allocated on a shared heap&quot; and &quot;guarded&quot; means &quot;cannot be dereferenced without holding a lock&quot;.</p>
+<p>In contrast to D and Rust, Nim doesn't try to ban global variables as these have one inherent property that is essential for automatic verification of embedded systems:</p>
+<p><strong>There is a one to one correspondence between names and storage locations.</strong></p>
+<p>For this reason globals are an essential ingredient whenever you have to guarantee/prove bounded memory usage. Furthermore aliasing is rather easy to deal with: Two globals A and B simply cannot overlap. (If the language allows taking the address of a global the required analyses become harder but are still tractable especially if you can use whole program compilation.)</p>
+<p>For Nim globals have additional advantages:</p>
+<ol class="simple"><li>The ownership of global variables can be bound to the main thread. This way no explicit ownership annotations are required.</li>
+<li>Tracking the accesses of global variables will be part of Nim's effect system.</li>
+</ol>
+<ol class="simple" start="2"><li>Globals don't have to be allocated nor freed. Thus &quot;use after free&quot; bugs are impossible and yet globals do not require any GC mechanism.</li>
+<li>Due to the thread local heaps channels are naturally global variables in Nim.</li>
+</ol>
+<p>Since all globals are shared implicitly it makes even more sense to name the &quot;safe locking feature&quot; &quot;guarded&quot; instead of &quot;shared&quot;. So every global variable that a thread accesses needs to be marked as &quot;guarded&quot; or have a &quot;guard&quot;.</p>
+
+<h1 id="new-type-constructors">New type constructors</h1><p>As usual macros do not help to prevent language growth and we need to add quite some things to Nim's type system and new builtins.</p>
+
+<h2 id="shared">shared</h2><p><tt class="docutils literal"><span class="pre">shared</span></tt> is a type qualifier that is used to annotate pointers pointing to shared memory.</p>
+
+<h2 id="guarded">guarded</h2><p><tt class="docutils literal"><span class="pre">guarded</span></tt> is a type qualifier that can be used to annotate pointers so that pointer dereference is restricted to a <tt class="docutils literal"><span class="pre">lock</span></tt> environment. In addition to pointers global variables can also be annotated with <tt class="docutils literal"><span class="pre">guarded</span></tt>. <tt class="docutils literal"><span class="pre">Guarded</span></tt> implies <tt class="docutils literal"><span class="pre">shared</span></tt>.</p>
+<p>The first version of the language will not provide <tt class="docutils literal"><span class="pre">shared ref</span></tt> and so we're only concerned with <tt class="docutils literal"><span class="pre">ptr</span></tt> as the base pointer type here. A new restriction when it comes to type composition is that <tt class="docutils literal"><span class="pre">shared</span></tt> objects must not contain any GC'ed type. However this restriction is not as bad as it seems as you can <tt class="docutils literal"><span class="pre">GC_ref</span></tt> a GC'ed type and then cast it to <tt class="docutils literal"><span class="pre">ptr</span></tt>.</p>
+
+<h1 id="new-pragmas">New pragmas</h1>
+<h2 id="guard">guard</h2><p>In addition to <tt class="docutils literal"><span class="pre">guarded</span></tt> there is also a <tt class="docutils literal"><span class="pre">guard</span></tt> pragma that can be attached to object/tuple fields to mark them as guarded by some particular lock. This is mostly useful for globals which need to be guarded but are no <tt class="docutils literal"><span class="pre">ptr</span></tt>.</p>
+
+<h2 id="thread">thread</h2><p>Procs that are run as a new thread have to be annotated with <tt class="docutils literal"><span class="pre">thread</span></tt>. Thread procs have some restrictions. In particular they must not access globals that contain GC'ed memory. In my opinion it also helps readability to mark what runs concurrently.</p>
+
+<h2 id="nothread">nothread</h2><p>Procs that only run in &quot;serial mode&quot; are marked <tt class="docutils literal"><span class="pre">nothread</span></tt>. These can access guarded fields without acquiring any locks. We will see these are necessary for the &quot;init&quot; and &quot;join&quot; parts of most fork&amp;join parallelism. The compiler can check that <tt class="docutils literal"><span class="pre">nothread</span></tt> procs are not invoked in a <tt class="docutils literal"><span class="pre">thread</span></tt> proc but unfortunately this doesn't suffice and prevents some valid forms of concurrency from compiling, so it's an open problem whether it's a good idea to do this.</p>
+
+<h1 id="new-statements">New statements</h1>
+<h2 id="lock">lock</h2><p><tt class="docutils literal"><span class="pre">lock</span></tt> is a statement that takes a variable list of expressions of type <tt class="docutils literal"><span class="pre">Lock</span></tt>. It then acquires all the given locks <em>at once</em> and transforms the type of the root from <tt class="docutils literal"><span class="pre">guarded ptr</span></tt> to <tt class="docutils literal"><span class="pre">shared ptr</span></tt>. <tt class="docutils literal"><span class="pre">lock</span></tt> is a simplification here, in the implementation the underlying primitives are <tt class="docutils literal"><span class="pre">acquire</span></tt> and <tt class="docutils literal"><span class="pre">release</span></tt>. This way the common and important <tt class="docutils literal"><span class="pre">while x: release; longRunningOperation; acquire</span></tt> pattern is supported.</p>
+
+<h2 id="spawn">spawn</h2><p><tt class="docutils literal"><span class="pre">spawn</span></tt> is a statement that passes a thread proc to some underlying thread pool implementation and causes it to be run concurrently. The syntax is:</p>
+<pre class="listing"><span class="Identifier">spawn</span> <span class="Identifier">f</span><span class="Punctuation">(</span><span class="Identifier">arg1</span><span class="Punctuation">,</span> <span class="Operator">...</span><span class="Punctuation">,</span> <span class="Identifier">argN</span><span class="Punctuation">)</span></pre><p><tt class="docutils literal"><span class="pre">spawn</span></tt> can also be used to invoke a function that has a non-void return type <tt class="docutils literal"><span class="pre">T</span></tt>:</p>
+<pre class="listing"><span class="Keyword">var</span> <span class="Identifier">someFuture</span> <span class="Operator">=</span> <span class="Identifier">spawn</span><span class="Punctuation">(</span><span class="Identifier">f</span><span class="Punctuation">(</span><span class="Identifier">arg1</span><span class="Punctuation">,</span> <span class="Operator">...</span><span class="Punctuation">,</span> <span class="Identifier">argN</span><span class="Punctuation">)</span><span class="Punctuation">)</span></pre><p><tt class="docutils literal"><span class="pre">spawn</span></tt> then returns a <tt class="docutils literal"><span class="pre">Future[T]</span></tt>. The parameters of <tt class="docutils literal"><span class="pre">f</span></tt> can have any type except <tt class="docutils literal"><span class="pre">var</span></tt> for memory safety reasons. However, everything that is GC'ed memory (<tt class="docutils literal"><span class="pre">ref</span></tt>, <tt class="docutils literal"><span class="pre">string</span></tt>, <tt class="docutils literal"><span class="pre">seq</span></tt>, and closures) is <em>copied</em> over to the thread local heap of the thread that <tt class="docutils literal"><span class="pre">f</span></tt> will run on.</p>
+<p><tt class="docutils literal"><span class="pre">ptr</span></tt> has to be supported because it's unsafe anyway but <tt class="docutils literal"><span class="pre">shared ptr</span></tt> is not! Instead <tt class="docutils literal"><span class="pre">guarded ptr</span></tt> <em>has</em> to be used. This is essential for preventing data races.</p>
+<p>The passed function <tt class="docutils literal"><span class="pre">f</span></tt> must not perform any accesses to globals that contain GC'ed data as this does not work with thread local GCs. As usual we use the effect system to track accesses to globals.</p>
+<p><tt class="docutils literal"><span class="pre">spawn</span></tt> is really the high level interface, the standard library will also provide the low level <tt class="docutils literal"><span class="pre">createThread</span></tt>.</p>
+
+<h2 id="sync">sync</h2><p><tt class="docutils literal"><span class="pre">sync</span></tt> waits until every <tt class="docutils literal"><span class="pre">spawn</span></tt>'ed proc has returned. For more control a <tt class="docutils literal"><span class="pre">spawn group</span></tt> can be given to both <tt class="docutils literal"><span class="pre">spawn</span></tt> and <tt class="docutils literal"><span class="pre">sync</span></tt>. Then <tt class="docutils literal"><span class="pre">sync</span></tt> waits for every spawned proc in this group.</p>
+
+<h1 id="new-types">New types</h1>
+<h2 id="future-t">Future[T]</h2><p>A future of type <tt class="docutils literal"><span class="pre">T</span></tt> is a placeholder for a result of type <tt class="docutils literal"><span class="pre">T</span></tt> that will arrive when you perform a read operation on it. The read operation is written as <tt class="docutils literal"><span class="pre">^fut</span></tt>.</p>
+<p>A future is implemented as a shared pointer that only supports <em>destructive</em> reads so that we can free the memory immediately in the read operation. The read blocks until the data is available. When you need more control, you should use a channel instead.</p>
+
+<h2 id="lock-level">Lock[Level]</h2><p>The lock statement only acts upon values of type <tt class="docutils literal"><span class="pre">Lock</span></tt>. <tt class="docutils literal"><span class="pre">Lock</span></tt> is parametrized by the lock level. Apart from that <tt class="docutils literal"><span class="pre">Lock</span></tt> is a simple opaque type that is rather uninteresting.</p>
+
+<h2 id="queue">Queue</h2><p>A <tt class="docutils literal"><span class="pre">Queue</span></tt> can be used for further safe data exchange between threads. As the parameter passing done by <tt class="docutils literal"><span class="pre">spawn</span></tt> is implemented internally via queues the same type constraints hold: <tt class="docutils literal"><span class="pre">ref</span></tt>, <tt class="docutils literal"><span class="pre">string</span></tt> and <tt class="docutils literal"><span class="pre">seq</span></tt> are copied, <tt class="docutils literal"><span class="pre">ptr</span></tt> is not, <tt class="docutils literal"><span class="pre">shared ptr</span></tt> needs to be <tt class="docutils literal"><span class="pre">guarded ptr</span></tt>.</p>
+
+<h1 id="examplecolon-shared-hash-table">Example: Shared hash table</h1><p>The following example implements a simple hash table that uses striped locks and primitive linear probing to implement a count table. All words in all files in some given directory are counted and then later listed. Note how the type system encourages freedom of both deadlocks and data races.</p>
+<pre class="listing"><span class="Keyword">type</span>
+  <span class="Identifier">Bucket</span> <span class="Operator">=</span> <span class="Identifier">shared</span> <span class="Keyword">ptr</span> <span class="Identifier">BucketObj</span>
+  <span class="Identifier">BucketObj</span> <span class="Operator">=</span> <span class="Keyword">object</span>
+    <span class="Identifier">next</span><span class="Punctuation">:</span> <span class="Identifier">Bucket</span>
+    <span class="Identifier">counter</span><span class="Punctuation">:</span> <span class="Identifier">int</span>
+    <span class="Identifier">word</span><span class="Punctuation">:</span> <span class="Identifier">array</span><span class="Punctuation">[</span><span class="FloatNumber">0.</span><span class="Operator">.</span><span class="DecNumber">30</span><span class="Punctuation">,</span> <span class="Identifier">char</span><span class="Punctuation">]</span>
+  
+  <span class="Identifier">Table</span> <span class="Operator">=</span> <span class="Keyword">object</span>
+    <span class="Identifier">buckets</span> <span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">guard</span><span class="Punctuation">:</span> <span class="Identifier">locks</span><span class="Operator">.</span><span class="Punctuation">}</span><span class="Punctuation">:</span> <span class="Identifier">array</span><span class="Punctuation">[</span><span class="HexNumber">0x1000</span><span class="Punctuation">,</span> <span class="Identifier">Bucket</span><span class="Punctuation">]</span>
+    <span class="Identifier">locks</span><span class="Punctuation">:</span> <span class="Identifier">array</span><span class="Punctuation">[</span><span class="HexNumber">0x100</span><span class="Punctuation">,</span> <span class="Identifier">Lock</span><span class="Punctuation">[</span><span class="DecNumber">0</span><span class="Punctuation">]</span><span class="Punctuation">]</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">inc</span><span class="Punctuation">(</span><span class="Identifier">b</span><span class="Punctuation">:</span> <span class="Keyword">var</span> <span class="Identifier">Bucket</span><span class="Punctuation">,</span> <span class="Identifier">word</span><span class="Punctuation">:</span> <span class="Identifier">string</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Keyword">var</span> <span class="Identifier">it</span> <span class="Operator">=</span> <span class="Identifier">b</span>
+  <span class="Keyword">while</span> <span class="Identifier">it</span> <span class="Operator">!=</span> <span class="Keyword">nil</span><span class="Punctuation">:</span>
+    <span class="Keyword">if</span> <span class="Identifier">strcmp</span><span class="Punctuation">(</span><span class="Identifier">it</span><span class="Operator">.</span><span class="Identifier">word</span><span class="Punctuation">,</span> <span class="Identifier">word</span><span class="Punctuation">)</span> <span class="Operator">==</span> <span class="DecNumber">0</span><span class="Punctuation">:</span>
+      <span class="Identifier">inc</span> <span class="Identifier">it</span><span class="Operator">.</span><span class="Identifier">counter</span>
+      <span class="Keyword">return</span>
+    <span class="Identifier">it</span> <span class="Operator">=</span> <span class="Identifier">it</span><span class="Operator">.</span><span class="Identifier">next</span>
+  <span class="Keyword">var</span> <span class="Identifier">x</span> <span class="Operator">=</span> <span class="Identifier">allocShared0</span><span class="Punctuation">(</span><span class="Identifier">BucketObj</span><span class="Punctuation">)</span>
+  <span class="Identifier">copyMem</span><span class="Punctuation">(</span><span class="Keyword">addr</span> <span class="Identifier">x</span><span class="Operator">.</span><span class="Identifier">word</span><span class="Punctuation">[</span><span class="DecNumber">0</span><span class="Punctuation">]</span><span class="Punctuation">,</span> <span class="Keyword">addr</span> <span class="Identifier">word</span><span class="Punctuation">[</span><span class="DecNumber">0</span><span class="Punctuation">]</span><span class="Punctuation">,</span> <span class="Identifier">word</span><span class="Operator">.</span><span class="Identifier">len</span><span class="Operator">+</span><span class="DecNumber">1</span><span class="Punctuation">)</span>
+  <span class="Identifier">x</span><span class="Operator">.</span><span class="Identifier">counter</span> <span class="Operator">=</span> <span class="DecNumber">1</span>
+  <span class="Identifier">x</span><span class="Operator">.</span><span class="Identifier">next</span> <span class="Operator">=</span> <span class="Identifier">b</span>
+  <span class="Identifier">b</span> <span class="Operator">=</span> <span class="Identifier">x</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">worker</span><span class="Punctuation">(</span><span class="Identifier">f</span><span class="Punctuation">:</span> <span class="Identifier">string</span><span class="Punctuation">,</span> <span class="Identifier">t</span><span class="Punctuation">:</span> <span class="Identifier">guarded</span> <span class="Keyword">ptr</span> <span class="Identifier">Table</span><span class="Punctuation">)</span> <span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">thread</span><span class="Operator">.</span><span class="Punctuation">}</span> <span class="Operator">=</span>
+  <span class="Keyword">for</span> <span class="Identifier">line</span> <span class="Keyword">in</span> <span class="Identifier">f</span><span class="Operator">.</span><span class="Identifier">lines</span><span class="Punctuation">:</span>
+    <span class="Keyword">for</span> <span class="Identifier">w</span> <span class="Keyword">in</span> <span class="Identifier">line</span><span class="Operator">.</span><span class="Identifier">split</span><span class="Punctuation">:</span>
+      <span class="Keyword">let</span> <span class="Identifier">h</span> <span class="Operator">=</span> <span class="Identifier">w</span><span class="Operator">.</span><span class="Identifier">hash</span>
+      <span class="Identifier">lock</span> <span class="Identifier">t</span><span class="Operator">.</span><span class="Identifier">locks</span><span class="Punctuation">[</span><span class="Identifier">h</span> <span class="Keyword">and</span> <span class="Punctuation">(</span><span class="HexNumber">0x100</span><span class="Operator">-</span><span class="DecNumber">1</span><span class="Punctuation">)</span><span class="Punctuation">]</span><span class="Punctuation">:</span>
+        <span class="Identifier">t</span><span class="Operator">.</span><span class="Identifier">buckets</span><span class="Punctuation">[</span><span class="Identifier">h</span> <span class="Keyword">and</span> <span class="Punctuation">(</span><span class="HexNumber">0x1000</span><span class="Operator">-</span><span class="DecNumber">1</span><span class="Punctuation">)</span><span class="Punctuation">]</span><span class="Operator">.</span><span class="Identifier">inc</span><span class="Punctuation">(</span><span class="Identifier">w</span><span class="Punctuation">)</span>
+
+<span class="Keyword">var</span>
+  <span class="Identifier">t</span><span class="Punctuation">:</span> <span class="Identifier">Table</span> <span class="Comment"># results are stored here</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">listing</span> <span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">nothread</span><span class="Operator">.</span><span class="Punctuation">}</span> <span class="Operator">=</span>
+  <span class="Comment"># no need to lock 't.buckets' here:</span>
+  <span class="Keyword">for</span> <span class="Identifier">b</span> <span class="Keyword">in</span> <span class="Identifier">t</span><span class="Operator">.</span><span class="Identifier">buckets</span><span class="Punctuation">:</span>
+    <span class="Keyword">var</span> <span class="Identifier">it</span> <span class="Operator">=</span> <span class="Identifier">b</span>
+    <span class="Keyword">while</span> <span class="Identifier">it</span> <span class="Operator">!=</span> <span class="Keyword">nil</span><span class="Punctuation">:</span>
+      <span class="Identifier">echo</span> <span class="StringLit">&quot;word: &quot;</span><span class="Punctuation">,</span> <span class="Identifier">it</span><span class="Operator">.</span><span class="Identifier">word</span><span class="Punctuation">,</span> <span class="StringLit">&quot; occurances: &quot;</span><span class="Punctuation">,</span> <span class="Identifier">it</span><span class="Operator">.</span><span class="Identifier">counter</span>
+      <span class="Identifier">it</span> <span class="Operator">=</span> <span class="Identifier">it</span><span class="Operator">.</span><span class="Identifier">next</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">setup</span><span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">nothread</span><span class="Operator">.</span><span class="Punctuation">}</span> <span class="Operator">=</span>
+  <span class="Keyword">for</span> <span class="Identifier">i</span> <span class="Keyword">in</span> <span class="DecNumber">0</span> <span class="Operator">..</span> <span class="Operator">&lt;</span><span class="HexNumber">0x100</span><span class="Punctuation">:</span> <span class="Identifier">t</span><span class="Operator">.</span><span class="Identifier">locks</span><span class="Punctuation">[</span><span class="Identifier">i</span><span class="Punctuation">]</span> <span class="Operator">=</span> <span class="Identifier">initLock</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+
+<span class="Identifier">setup</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+<span class="Keyword">for</span> <span class="Identifier">s</span> <span class="Keyword">in</span> <span class="Identifier">walkFiles</span><span class="Punctuation">(</span><span class="Identifier">paramStr</span><span class="Punctuation">(</span><span class="DecNumber">0</span><span class="Punctuation">)</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+  <span class="Identifier">spawn</span> <span class="Identifier">worker</span><span class="Punctuation">(</span><span class="Identifier">s</span><span class="Punctuation">,</span> <span class="Keyword">addr</span> <span class="Identifier">t</span><span class="Punctuation">)</span>
+<span class="Identifier">sync</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+<span class="Identifier">listing</span><span class="Punctuation">(</span><span class="Punctuation">)</span></pre>
+
+
+
+<script>window.markdeepOptions = {mode: 'html'};</script>
+<script src="markdeep/markdeep.min.js"></script>
+</div>
+
+<small>Generated: 2021-05-05 10:19:13 UTC</small>
+</div>
+</body>
+</html>

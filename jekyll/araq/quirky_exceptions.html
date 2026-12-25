@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+
+<title>Quirky exceptions</title>
+<link rel="stylesheet" href="style/blog.css?dummy=here3">
+
+<meta property="og:title" content="Quirky exceptions" />
+<meta property="og:site_name" content="Nim Programming Language Personal Blog" />
+<meta property="og:type" content="website" />
+
+</head>
+<body>
+<div class="document" id="container">
+
+<header>
+    <h1 class="title">Araq's Musings</h1>
+</header>
+
+
+<div id="main" role="main">
+  
+<h1 id="quirky-exceptions">Quirky exceptions</h1><p><em>2019-01-06</em></p>
+<p>In this blog post I explore an alternative way to implement exception/error handling that I coined &quot;quirky exception handling&quot;.</p>
+<p><strong>Disclaimer: This is a language experiment! It is not a new Nim feature. There is no RFC covering this material and it's not part of Nim's devel branch or anything like that.</strong></p>
+
+<h2 id="code-transformations-for-exceptions">Code transformations for exceptions</h2><p>While reading the most recent papers about garbage collectors and language implementations that compile to C I stumbled upon the following paper <a class="reference external" href="http://www.filpizlo.com/papers/baker-ccpe09-accurate.pdf">http://www.filpizlo.com/papers/baker-ccpe09-accurate.pdf</a> that happens to also cover how they compile Java's exceptions to C. Interestingly they don't use C's infamous <a class="reference external" href="https://en.cppreference.com/w/cpp/utility/program/setjmp">setjmp</a> construct (which Nim uses) but instead they inject code after very function call that tests a threadlocal variable. <tt class="docutils literal"><span class="pre">f(...)</span></tt> is translated to <tt class="docutils literal"><span class="pre">f(...); if (currentException != nullptr) return;</span></tt>.</p>
+<p>Code like:</p>
+<pre class="listing"><span class="Keyword">void</span> <span class="Identifier">f</span><span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Punctuation">{</span>
+  <span class="Keyword">throw</span> <span class="Keyword">new</span> <span class="Identifier">Exception</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">;</span>
+<span class="Punctuation">}</span>
+
+<span class="Keyword">void</span> <span class="Identifier">m</span><span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Punctuation">{</span>
+  <span class="Keyword">try</span> <span class="Punctuation">{</span>
+    <span class="Identifier">f</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">;</span>
+  <span class="Punctuation">}</span> <span class="Keyword">catch</span> <span class="Punctuation">(</span><span class="Identifier">Exception</span> <span class="Identifier">e</span><span class="Punctuation">)</span> <span class="Punctuation">{</span>
+    <span class="Identifier">g</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">;</span>
+  <span class="Punctuation">}</span>
+  <span class="Keyword">return</span><span class="Punctuation">;</span>
+<span class="Punctuation">}</span></pre><p>Becomes:</p>
+<pre class="listing"><span class="Keyword">void</span> <span class="Identifier">f</span><span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Punctuation">{</span>
+  <span class="Identifier">currentException</span> <span class="Operator">=</span> <span class="Identifier">new</span> <span class="Identifier">Exception</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">;</span>
+  <span class="Keyword">return</span><span class="Punctuation">;</span>
+<span class="Punctuation">}</span>
+
+<span class="Keyword">void</span> <span class="Identifier">m</span><span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Punctuation">{</span>
+  <span class="Identifier">f</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">;</span>
+  <span class="Keyword">if</span> <span class="Punctuation">(</span><span class="Identifier">unlikely</span><span class="Punctuation">(</span><span class="Identifier">currentException</span> <span class="Operator">!=</span> <span class="Identifier">nullptr</span><span class="Punctuation">)</span><span class="Punctuation">)</span> <span class="Keyword">goto</span> <span class="Identifier">catchBlock</span><span class="Punctuation">;</span>
+  <span class="Keyword">return</span><span class="Punctuation">;</span>
+  <span class="Identifier">catchBlock</span><span class="Punctuation">:</span> <span class="Punctuation">{</span>
+    <span class="Keyword">if</span> <span class="Identifier">isSubType</span><span class="Punctuation">(</span><span class="Identifier">currentException</span><span class="Punctuation">,</span> <span class="Identifier">Exception</span><span class="Punctuation">)</span> <span class="Punctuation">{</span>
+      <span class="Comment">// we handled the exception so we need to mark it as 'consumed'</span>
+      <span class="Identifier">currentException</span> <span class="Operator">=</span> <span class="Identifier">null</span><span class="Punctuation">;</span>
+      <span class="Identifier">g</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">;</span>
+      <span class="Keyword">return</span><span class="Punctuation">;</span>
+    <span class="Punctuation">}</span>
+  <span class="Punctuation">}</span>
+<span class="Punctuation">}</span></pre><p>This way of implementing exceptions is quite cheap on modern compilers and CPUs because the injected branches are very easy to predict. Furthermore <tt class="docutils literal"><span class="pre">setjmp</span></tt> is an expensive call because it has to store a stack snapshot and this cost is always paid, whether an exception was raised or not.</p>
+<p>J. Baker, et al argue that in Java exceptions are raised more frequently than in C++ code and so this approach even wins over the typical C++ exception implementation which is based on tables and heavily optimized for the &quot;will not throw&quot; case.</p>
+<p><a class="reference external" href="http://www.open-std.org/jtc1/sc22/wg21/docs/papers/2018/p0709r1.pdf">http://www.open-std.org/jtc1/sc22/wg21/docs/papers/2018/p0709r1.pdf</a> argues that instead of threal local storage the error indicator itself can be kept in a CPU flag speeding up these conditional branches and producing shorter machine code. That's true but it remains unclear why an alternative exception handling <em>implementation</em> for C++ requires to add even more <em>features</em> to the <em>C++ language</em>... But I digress.</p>
+<p>Already, this leads to an insightful result:</p>
+<p><strong>&quot;Exception handling cannot be used in kernel development&quot; is a myth</strong>.</p>
+<p>(Though it might be true for today's C++ compilers). All it takes is a compiler that can inject conditional branches after function calls.</p>
+
+<h2 id="problems-of-exceptions">Problems of exceptions</h2><p>Performance considerations aside, this way of implementing exceptions is quite truthful to their semantic nature:</p>
+<ol class="simple"><li>It introduces hidden global / threadlocal state. However, alternatively every function could return an <tt class="docutils literal"><span class="pre">Either[ResultType, Exception]</span></tt> type instead.</li>
+<li>Every function call introduces hidden control flow.</li>
+</ol>
+<p>The opponents of exception handling argue that point (2) leads to more unreliable code and so it's better to not automate this step at all and deal with <tt class="docutils literal"><span class="pre">Either</span></tt> and optionals explicitly everywhere instead. This never convinced me, code runs on physical machines where integer overflows, stack overflows and out of memory situations are inherent. Rust for example decided to kill the process when anything like that happens. Option and Either types only work when the possible errors are not prevalent.</p>
+<p>Nevertheless (2) is a real problem for resource cleanup, the automatic stack unwinding that a raised exception causes must be interceptable so that file handles can be <tt class="docutils literal"><span class="pre">close</span></tt>'d and memory can be freed. In C++, Rust and the upcoming Nim version this is done in a destructor. A C++ destructor should not raise an exception as it can be called in an exception handler and then it's not clear what to do, see <a class="reference external" href="https://isocpp.org/wiki/faq/exceptions#dtors-shouldnt-throw">https://isocpp.org/wiki/faq/exceptions#dtors-shouldnt-throw</a> for more details.</p>
+<p>Unfortunately C's <tt class="docutils literal"><span class="pre">fclose</span></tt> can fail and that is not an unusual situation: When you <tt class="docutils literal"><span class="pre">fwrite</span></tt> to a file, it may not actually write anything, it can stay in a buffer until a call to <tt class="docutils literal"><span class="pre">fflush</span></tt> or <tt class="docutils literal"><span class="pre">fclose</span></tt> happens which actually writes the data to disk. That operation can fail, for example if you just ran out of disk space.</p>
+<p>Bad news for <tt class="docutils literal"><span class="pre">File</span></tt> objects that use destructors to call <tt class="docutils literal"><span class="pre">fclose</span></tt> automatically. This problem is not restricted to C++ either, Rust is also affected, see <a class="reference external" href="https://github.com/rust-lang/rust/issues/32255">https://github.com/rust-lang/rust/issues/32255</a>. I think Rust silently ignores the error and does not kill the process. In Rust &quot;out of memory&quot; kills the process and &quot;hard disk full&quot; is ignored, as I said, &quot;exceptions produce unreliable software&quot; is unconvincing.</p>
+
+<h2 id="quirky-exceptions">Quirky exceptions</h2><p>&quot;Quirky exceptions&quot; attack all of these problems and are almost as convenient to use as traditional exceptions. Like before, we map a <tt class="docutils literal"><span class="pre">throw</span></tt> operation to setting an error indicator. And like before, we map a <tt class="docutils literal"><span class="pre">catch</span></tt> to a test of this error indicator. Unlike before, we map a function call <tt class="docutils literal"><span class="pre">f()</span></tt> to a a function call <tt class="docutils literal"><span class="pre">f()</span></tt>. Wait, what?!</p>
+<p>This means after an error the program <em>continues</em> like nothing happened if you do not query the error indicator. In order to make debugging easier new errors do not overwrite the existing error variable.</p>
+<pre class="listing"><span class="Keyword">void</span> <span class="Identifier">f</span><span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Punctuation">{</span>
+  <span class="Keyword">if</span> <span class="Punctuation">(</span><span class="Identifier">currentException</span> <span class="Operator">==</span> <span class="Identifier">nullptr</span><span class="Punctuation">)</span>
+    <span class="Identifier">currentException</span> <span class="Operator">=</span> <span class="Identifier">new</span> <span class="Identifier">Exception</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">;</span>
+  <span class="Keyword">return</span><span class="Punctuation">;</span>
+<span class="Punctuation">}</span></pre><p>(Alternatively the exceptions could be stacked, for the rest of this article it makes no difference.)</p>
+<p>There is also an <tt class="docutils literal"><span class="pre">atexit</span></tt> handler that ensures at program shutdown the <tt class="docutils literal"><span class="pre">currentException</span></tt> variable is not set. It is still not easy to completely ignore errors.</p>
+<p>In the following sections I will argue why this setup is acceptable and can sometimes be preferable over traditional exceptions.</p>
+<ol class="simple"><li>The programmer remains in control over the control flow of the program (pun intended).</li>
+<li>The OS protects every system call against consecutive faults. It has to because the OS/application boundary usually lacks an exception handling mechanism. In other words code like <tt class="docutils literal"><span class="pre">let f = open(&quot;file&quot;); f.write(a); f.close(); returnOnError()</span></tt> works very much like the more conventional <tt class="docutils literal"><span class="pre">let f = open(&quot;file&quot;); returnOnError(); f.write(a); returnOnError(); f.close(); returnOnError()</span></tt>, except that the code is not littered with error handling.</li>
+<li>Destructors can &quot;raise&quot; exceptions naturally since it merely sets an error flag. There are no special rules like &quot;must not throw in a destructor&quot;, everything composes in a nice fashion.</li>
+<li>Quirky Exceptions &quot;propagate&quot; naturally up the call stack. <tt class="docutils literal"><span class="pre">currentException</span></tt> contains the error for as long as the error wasn't handled.</li>
+<li>Function composition is not obfuscated with Either and Optionals.</li>
+<li>Conscious tradeoffs between the application's &quot;error polling frequency&quot; and the produced code sizes are made possible. Seems quite a fit for a &quot;systems programming language&quot;.</li>
+<li>Quirky Exceptions require no complex runtime mechanisms like C++'s table based exception handling. You can get easy interoperability with C and thus with all the other languages that rely on the C ABI for interoperability.</li>
+</ol>
+
+<h2 id="questions">Questions</h2>
+<h3 id="isn-t-that-good-old-errno-styled-error-handlingqmark">Isn't that good old <tt class="docutils literal"><span class="pre">errno</span></tt> styled error handling?</h3><p>Not quite, exceptions still can contain niceties such as stack traces and custom data since it's based on inheritance. Also usually in Posix a function's return value is occupied with the error indicator and then <tt class="docutils literal"><span class="pre">errno</span></tt> contains further information. Hence you cannot compose Posix functions. Quirky Exceptions do not have this problem.</p>
+
+<h3 id="what-happens-in-a-i-eq-p-when-p-raisesqmark">What happens in <tt class="docutils literal"><span class="pre">a[i] = p()</span></tt> when <tt class="docutils literal"><span class="pre">p</span></tt> raises?</h3><p><tt class="docutils literal"><span class="pre">p</span></tt> sets <tt class="docutils literal"><span class="pre">currentException</span></tt> and returns a value. This value is then assigned to <tt class="docutils literal"><span class="pre">a[i]</span></tt>. Instead of a sum type like <tt class="docutils literal"><span class="pre">Either</span></tt> Quirky Exceptions are much more like using a tuple <tt class="docutils literal"><span class="pre">(T, Error)</span></tt> return type instead. (That is also what Go uses.)</p>
+<p>It allows <tt class="docutils literal"><span class="pre">p</span></tt> to return a partial result of the computation even in spite of an error. This can often be useful and is really easy to implement. Usually it's a natural outcome of <tt class="docutils literal"><span class="pre">p</span></tt>'s implementation.</p>
+<p>Quirky exceptions lead to a programming style where every function is <em>total</em>, there is no disruptive control flow (&quot;crash&quot;), the code bubbles along.</p>
+
+<h3 id="omgqmarkemark-that-is-terribleemark">OMG?! That is terrible!</h3><p>Well judging from the limited amount of experiments that I have been able to pursue, this seems to be a problem that rarely comes up in practice and here is an easy workaround:</p>
+<pre class="listing"><span class="Keyword">let</span> <span class="Identifier">tmp</span> <span class="Operator">=</span> <span class="Identifier">p</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+<span class="Identifier">returnOnError</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+<span class="Identifier">a</span><span class="Punctuation">[</span><span class="Identifier">i</span><span class="Punctuation">]</span> <span class="Operator">=</span> <span class="Identifier">tmp</span></pre><p>Other solutions are conceivable too, including a novel static analyis that detects a rule like &quot;the result of procs that can raise must not be written to a heap location&quot;. With a cleaner heap vs stack distinction there may be new guarantees emerging from such a system.</p>
+<p>We are dealing with a duality here:</p>
+<p>Traditional exception handling deals with the question &quot;what code must still be run when an exception bubbles up the calling stack?&quot;. (That is the code that needs to be in a <tt class="docutils literal"><span class="pre">finally</span></tt> section or in a destructor).</p>
+<p>Quirky Exceptions deal with the question &quot;what code must <strong>not</strong> be run after an error occured?&quot; - Calling a proc with sideEffects is an obvious candidate. And some (but not all) writes to the heap.</p>
+
+<h3 id="isn-t-this-approach-inherently-error-proneqmark">Isn't this approach inherently error prone?</h3><p>Try the <tt class="docutils literal"><span class="pre">araq-quirky-exceptions</span></tt> branch of Nim, compile your code with <tt class="docutils literal"><span class="pre">--define:nimQuirky</span></tt> and try it for yourself.</p>
+<p>From our <tt class="docutils literal"><span class="pre">async</span></tt> test cases 18% do fail (8 out of 44). The Nim compiler itself uses exceptions too and was ported in about one hour to work with Quirky Exceptions.</p>
+<p>The effort in porting code amounts to finding <tt class="docutils literal"><span class="pre">raise</span></tt> statements in loops and to convert them to a <tt class="docutils literal"><span class="pre">raise; break</span></tt> combination.</p>
+<p><strong>Erroneous writes to the heap didn't cause any problems, probably because these are not &quot;undone&quot; by traditional exception handling either.</strong></p>
+<p>These results are an indication that the approach has merit, especially when interoperability with C or webassembly is most important and the code is written with Quirky Exceptions in mind from the beginning. Large parts of the standard library can be used and we could test it regularly in this mode if there is enough interest.</p>
+<p>It also means that mapping <tt class="docutils literal"><span class="pre">raise</span></tt> to a <tt class="docutils literal"><span class="pre">setError</span></tt> call in a destructor seems to be an easy, viable solution that should be preferred over ignoring errors in destructors. </p>
+
+
+
+
+<script>window.markdeepOptions = {mode: 'html'};</script>
+<script src="markdeep/markdeep.min.js"></script>
+</div>
+
+<small>Generated: 2020-08-30 07:16:51 UTC</small>
+</div>
+</body>
+</html>

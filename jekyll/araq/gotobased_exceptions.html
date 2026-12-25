@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+
+<title>Goto based exceptions</title>
+<link rel="stylesheet" href="style/blog.css?dummy=here3">
+
+<meta property="og:title" content="Goto based exceptions" />
+<meta property="og:site_name" content="Nim Programming Language Personal Blog" />
+<meta property="og:type" content="website" />
+
+</head>
+<body>
+<div class="document" id="container">
+
+<header>
+    <h1 class="title">Araq's Musings</h1>
+</header>
+
+
+<div id="main" role="main">
+  
+<h1 id="goto-based-exceptions">Goto based exceptions</h1><p><em>2020-01-08</em></p>
+<p>The development version of Nim now offers a new exception handling implementation called &quot;goto based exceptions&quot;. It can be enabled via the new command line switch <tt class="docutils literal"><span class="pre">--exceptions:goto</span></tt>. This mode is also activated by <tt class="docutils literal"><span class="pre">--gc:arc</span></tt> for the C target.</p>
+<p>This mode implements exceptions in a deterministic way: Raising an exception is implemented by setting an internal threadlocal error flag that is queried after every function call that can raise. Neither C's <tt class="docutils literal"><span class="pre">setjmp</span></tt> mechanism is used nor are C++'s exception handling tables. The error path is intertwined with the success path with the resulting instruction cache benefits and drawbacks. Exception handling is fast and deterministic, there are few reasons to avoid it.</p>
+<p>To improve the precision of the compiler's abilities to reason about which call &quot;can raise&quot;, make wise usage of the <tt class="docutils literal"><span class="pre">.raises: []</span></tt> annotation.</p>
+<p>In <a class="reference external" href="http://www.filpizlo.com/papers/baker-ccpe09-accurate.pdf">http://www.filpizlo.com/papers/baker-ccpe09-accurate.pdf</a> J. Baker, et al argue that in Java exceptions are raised more frequently than in C++ code and so this approach even wins over the typical C++ exception implementation which is based on tables and heavily optimized for the &quot;will not throw&quot; case.</p>
+<p>In <a class="reference external" href="http://www.open-std.org/jtc1/sc22/wg21/docs/papers/2018/p0709r1.pdf">http://www.open-std.org/jtc1/sc22/wg21/docs/papers/2018/p0709r1.pdf</a> Herb Sutter argues that instead of thread local storage the error indicator itself can be kept in a CPU flag speeding up these conditional branches and producing shorter machine code. Nim could do this if only the C compilers exposed the right set of intrinsics. It is my hope that we'll see patches for the common C compilers so that they expose the x86's carry flag; inline assembler does not work well as it effectively destroys the optimizer's ability to reason about the code.</p>
+<p>In other words, even faster ways to implement &quot;goto based&quot; exceptions are known and likely to materialize.</p>
+
+<h2 id="produced-machine-code">Produced machine code</h2><p>With <tt class="docutils literal"><span class="pre">--opt:size</span></tt> my GCC version 8.1 produces 2 instructions after a call that can raise:<pre>cmp DWORD PTR [rbx], 0
+je  .L1</pre>
+</p>
+<p>This is a memory fetch followed by jump. An ideal implementation would use the carry flag and a single instruction like <tt class="docutils literal"><span class="pre">jc .L1</span></tt>.</p>
+
+<h2 id="benchmark">Benchmark</h2><p>However, to see that the current implementation is quite fast already, let us take a look at this benchmark. This is the good old recursive fibonacci stressing the function call overhead but I also added some string handling so that allocation and destructors are involved producing an implicit <tt class="docutils literal"><span class="pre">try..finally</span></tt> statement (the memory of the produced strings must be deallocated):</p>
+<pre class="listing"><span class="Keyword">import</span> <span class="Identifier">strutils</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">fib</span><span class="Punctuation">(</span><span class="Identifier">m</span><span class="Punctuation">:</span> <span class="Identifier">string</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">int</span> <span class="Operator">=</span>
+  <span class="Keyword">let</span> <span class="Identifier">n</span> <span class="Operator">=</span> <span class="Identifier">parseInt</span><span class="Punctuation">(</span><span class="Identifier">m</span><span class="Punctuation">)</span>
+  <span class="Keyword">if</span> <span class="Identifier">n</span> <span class="Operator">&lt;</span> <span class="DecNumber">0</span><span class="Punctuation">:</span>
+    <span class="Keyword">raise</span> <span class="Identifier">newException</span><span class="Punctuation">(</span><span class="Identifier">ValueError</span><span class="Punctuation">,</span> <span class="StringLit">&quot;out of range&quot;</span><span class="Punctuation">)</span>
+  <span class="Keyword">elif</span> <span class="Identifier">n</span> <span class="Operator">&lt;=</span> <span class="DecNumber">1</span><span class="Punctuation">:</span>
+    <span class="DecNumber">1</span>
+  <span class="Keyword">else</span><span class="Punctuation">:</span>
+    <span class="Identifier">fib</span><span class="Punctuation">(</span><span class="Operator">$</span><span class="Punctuation">(</span><span class="Identifier">n</span><span class="Operator">-</span><span class="DecNumber">1</span><span class="Punctuation">)</span><span class="Punctuation">)</span> <span class="Operator">+</span> <span class="Identifier">fib</span><span class="Punctuation">(</span><span class="Operator">$</span><span class="Punctuation">(</span><span class="Identifier">n</span><span class="Operator">-</span><span class="DecNumber">2</span><span class="Punctuation">)</span><span class="Punctuation">)</span>
+
+<span class="Keyword">import</span> <span class="Identifier">std</span> <span class="Operator">/</span> <span class="Punctuation">[</span><span class="Identifier">times</span><span class="Punctuation">,</span> <span class="Identifier">monotimes</span><span class="Punctuation">,</span> <span class="Identifier">stats</span><span class="Punctuation">]</span>
+
+<span class="Keyword">when</span> <span class="Identifier">defined</span><span class="Punctuation">(</span><span class="Identifier">cpp</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+  <span class="Identifier">echo</span> <span class="StringLit">&quot;C++&quot;</span>
+<span class="Keyword">elif</span> <span class="Identifier">compileOption</span><span class="Punctuation">(</span><span class="StringLit">&quot;exceptions&quot;</span><span class="Punctuation">,</span> <span class="StringLit">&quot;setjmp&quot;</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+  <span class="Identifier">echo</span> <span class="StringLit">&quot;setjmp&quot;</span>
+<span class="Keyword">elif</span> <span class="Identifier">compileOption</span><span class="Punctuation">(</span><span class="StringLit">&quot;exceptions&quot;</span><span class="Punctuation">,</span> <span class="StringLit">&quot;goto&quot;</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+  <span class="Identifier">echo</span> <span class="StringLit">&quot;goto&quot;</span>
+
+<span class="Keyword">var</span> <span class="Identifier">r</span><span class="Punctuation">:</span> <span class="Identifier">RunningStat</span>
+<span class="Keyword">for</span> <span class="Identifier">iterations</span> <span class="Keyword">in</span> <span class="FloatNumber">1.</span><span class="Operator">.</span><span class="DecNumber">5</span><span class="Punctuation">:</span>
+  <span class="Keyword">let</span> <span class="Identifier">start</span> <span class="Operator">=</span> <span class="Identifier">getMonoTime</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+  
+  <span class="Keyword">for</span> <span class="Identifier">i</span> <span class="Keyword">in</span> <span class="DecNumber">0</span> <span class="Operator">..&lt;</span> <span class="DecNumber">1000</span><span class="Punctuation">:</span>
+    <span class="Keyword">discard</span> <span class="Identifier">fib</span><span class="Punctuation">(</span><span class="StringLit">&quot;24&quot;</span><span class="Punctuation">)</span> <span class="Comment"># 1 1 2 3 5 8 13</span>
+  
+  <span class="Identifier">r</span><span class="Operator">.</span><span class="Identifier">push</span> <span class="Identifier">float</span><span class="Punctuation">(</span><span class="Punctuation">(</span><span class="Identifier">getMonoTime</span><span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Operator">-</span> <span class="Identifier">start</span><span class="Punctuation">)</span><span class="Operator">.</span><span class="Identifier">inMilliseconds</span><span class="Punctuation">)</span>
+
+<span class="Identifier">echo</span> <span class="Identifier">r</span></pre><p>I compiled the program in 3 variants:</p>
+<ol class="simple"><li><tt class="docutils literal"><span class="pre">nim cpp --gc:arc -d:danger fib.nim</span></tt></li>
+<li><tt class="docutils literal"><span class="pre">nim c --gc:arc --exceptions:goto -d:danger fib.nim</span></tt></li>
+<li><tt class="docutils literal"><span class="pre">nim c --gc:arc --exceptions:setjmp -d:danger fib.nim</span></tt></li>
+</ol>
+<p>On my machine I got these results:<pre>C++
+RunningStat(
+  number of probes: 5
+  max: 6696.0
+  min: **6416.0**
+  sum: 32605.0
+  mean: 6521.0
+  std deviation: 102.7151400719486
+)
+
+goto
+RunningStat(
+  number of probes: 5
+  max: 6550.0
+  min: **6448.0**
+  sum: 32463.0
+  mean: 6492.6
+  std deviation: 36.34611396009203
+)
+
+setjmp
+RunningStat(
+  number of probes: 5
+  max: 8484.0
+  min: **8331.0**
+  sum: 41911.0
+  mean: 8382.200000000001
+  std deviation: 52.82575129612451
+)</pre>
+</p>
+<p>Looking only at the minimum we see <strong>6416ms for C++'s exception tables, 6448ms for the goto based exception handling and 8331ms for the old setjmp based exception handling.</strong></p>
+<p>So in other words, at least for this particular benchmark the new exception implementation is on par with C++'s table based exception handling while offering the already mentioned advantages.</p>
+
+<h2 id="conclusion">Conclusion</h2><p>The new implementation is efficient and portable and already the default when compiling via <tt class="docutils literal"><span class="pre">--gc:arc</span></tt>. What I like most about it is that the error handling path is not slow either, this helps library developers: There is no reason to split the API into <tt class="docutils literal"><span class="pre">tryParseInt</span></tt> and <tt class="docutils literal"><span class="pre">parseInt</span></tt> operations because &quot;exceptions should be rare events&quot;, whether they are rare or not can depend on your input data.</p>
+
+
+
+
+<script>window.markdeepOptions = {mode: 'html'};</script>
+<script src="markdeep/markdeep.min.js"></script>
+</div>
+
+<small>Generated: 2021-05-05 10:19:13 UTC</small>
+</div>
+</body>
+</html>

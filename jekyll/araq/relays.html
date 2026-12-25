@@ -1,0 +1,186 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+
+<title>Relays for Nimony's standard library</title>
+<link rel="stylesheet" href="style/blog.css?dummy=here3">
+
+<meta property="og:title" content="Relays for Nimony's standard library" />
+<meta property="og:site_name" content="Nim Programming Language Personal Blog" />
+<meta property="og:type" content="website" />
+
+</head>
+<body>
+<div class="document" id="container">
+
+<header>
+    <h1 class="title">Araq's Musings</h1>
+</header>
+
+
+<div id="main" role="main">
+  
+<h1 id="relays-for-nimony-s-standard-library">Relays for Nimony's standard library</h1><p><em>2026-04-23</em></p>
+<p>Parts of <a class="reference external" href="https://github.com/nim-lang/nimony">Nimony</a>'s standard library will be based on what I call <em>relays</em>. A relay is a global callback variable that stands for an operation provided by the surrounding platform or runtime driver.</p>
+<p>The name matters. &quot;Hook&quot; is close, but it suggests something optional that you patch into an existing mechanism. This is not the idea here. The relay <em>is</em> the mechanism. Portable code calls a normal procedure like <tt class="docutils literal"><span class="pre">pollEvent()</span></tt> or <tt class="docutils literal"><span class="pre">drawText()</span></tt>; internally that procedure forwards to a global proc variable that the driver assigns at startup.</p>
+<p>The new <a class="reference external" href="https://github.com/nim-lang/uirelays">uirelays</a> package uses this design to provide a native UI library with WinAPI, Cocoa, X11, GTK4, SDL2 and SDL3 backends -- all selectable at compile time. Application code stays the same across all of them.</p>
+
+<h1 id="the-pattern">The pattern</h1><p>The basic pattern is tiny:</p>
+<pre class="listing"><span class="Comment"># timing.nim</span>
+
+<span class="Keyword">var</span> <span class="Identifier">getTicksRelay</span><span class="Operator">*:</span> <span class="Keyword">proc</span> <span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">int</span> <span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">nimcall</span><span class="Operator">.</span><span class="Punctuation">}</span> <span class="Operator">=</span>
+  <span class="Keyword">proc</span> <span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">int</span> <span class="Operator">=</span> <span class="DecNumber">0</span>
+
+<span class="Keyword">var</span> <span class="Identifier">sleepRelay</span><span class="Operator">*:</span> <span class="Keyword">proc</span> <span class="Punctuation">(</span><span class="Identifier">ms</span><span class="Punctuation">:</span> <span class="Identifier">int</span><span class="Punctuation">)</span> <span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">nimcall</span><span class="Operator">.</span><span class="Punctuation">}</span> <span class="Operator">=</span>
+  <span class="Keyword">proc</span> <span class="Punctuation">(</span><span class="Identifier">ms</span><span class="Punctuation">:</span> <span class="Identifier">int</span><span class="Punctuation">)</span> <span class="Operator">=</span> <span class="Keyword">discard</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">getTicks</span><span class="Operator">*</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">int</span> <span class="Operator">=</span> <span class="Identifier">getTicksRelay</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+<span class="Keyword">proc</span> <span class="Identifier">sleep</span><span class="Operator">*</span><span class="Punctuation">(</span><span class="Identifier">ms</span><span class="Punctuation">:</span> <span class="Identifier">int</span><span class="Punctuation">)</span> <span class="Operator">=</span> <span class="Identifier">sleepRelay</span><span class="Punctuation">(</span><span class="Identifier">ms</span><span class="Punctuation">)</span></pre><p>The rest of the program calls <tt class="docutils literal"><span class="pre">getTicks</span></tt> and <tt class="docutils literal"><span class="pre">sleep</span></tt>. A platform-specific driver assigns the relays:</p>
+<pre class="listing"><span class="Comment"># sdl3_driver.nim</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">initSdl3Driver</span><span class="Operator">*</span><span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Identifier">getTicksRelay</span> <span class="Operator">=</span> <span class="Keyword">proc</span> <span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">int</span> <span class="Operator">=</span> <span class="Identifier">sdl3</span><span class="Operator">.</span><span class="Identifier">getTicks</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Operator">.</span><span class="Identifier">int</span>
+  <span class="Identifier">sleepRelay</span> <span class="Operator">=</span> <span class="Keyword">proc</span> <span class="Punctuation">(</span><span class="Identifier">ms</span><span class="Punctuation">:</span> <span class="Identifier">int</span><span class="Punctuation">)</span> <span class="Operator">=</span> <span class="Identifier">sdl3</span><span class="Operator">.</span><span class="Identifier">delay</span><span class="Punctuation">(</span><span class="Identifier">ms</span><span class="Operator">.</span><span class="Identifier">uint32</span><span class="Punctuation">)</span></pre><p>And then the application's main module performs the binding:</p>
+<pre class="listing"><span class="Keyword">import</span> <span class="Identifier">timing</span>
+<span class="Keyword">import</span> <span class="Identifier">sdl3_driver</span>
+
+<span class="Identifier">initSdl3Driver</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+<span class="Identifier">mainLoop</span><span class="Punctuation">(</span><span class="Punctuation">)</span></pre><p>This is simple dependency injection, but with a very concrete rule: the injected operations are exported global proc variables and they are set explicitly by a driver near program startup.</p>
+
+<h1 id="why-use-relaysqmark">Why use relays?</h1><p>The standard library has two very different parts.</p>
+<p>One part is pure language infrastructure: strings, tables, algorithms, parsers, formatting, containers, and so on. These should not depend on any external runtime service other than what the language guarantees.</p>
+<p>The other part touches the outside world: clocks, event loops, window creation, clipboard access, drawing, process management, perhaps parts of file or network integration. These operations are inherently backend-specific. On one target they go through SDL, on another through Win32, Cocoa, JavaScript, a tiny embedded board support package, or a hosted test shim.</p>
+<p>Relays let the portable API stay small and direct:</p>
+<ul class="simple"><li>the portable module defines the types and the wrapper procs;</li>
+<li>the driver provides the implementation;</li>
+<li>the main module chooses the driver.</li>
+</ul>
+<p>No object hierarchy is required. No hidden registration table is required. No linker magic is required. No compiler special case is required.</p>
+<p>In <tt class="docutils literal"><span class="pre">uirelays</span></tt> this splits into five relay groups, each in its own module:</p>
+<table border="1" class="docutils"><tr><th>Module</th><th>Relays</th><th>Purpose</th></tr>
+<tr><td><tt class="docutils literal"><span class="pre">screen</span></tt></td><td><tt class="docutils literal"><span class="pre">windowRelays</span></tt></td><td>Window lifecycle, cursor, clip rect</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">screen</span></tt></td><td><tt class="docutils literal"><span class="pre">fontRelays</span></tt></td><td>Font loading, measurement, rendering</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">screen</span></tt></td><td><tt class="docutils literal"><span class="pre">drawRelays</span></tt></td><td>Rectangles, lines, points, images</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">input</span></tt></td><td><tt class="docutils literal"><span class="pre">inputRelays</span></tt></td><td>Events, timing, shutdown</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">input</span></tt></td><td><tt class="docutils literal"><span class="pre">clipboardRelays</span></tt></td><td>Copy/paste</td></tr>
+</table><p>Six drivers populate these relays:</p>
+<table border="1" class="docutils"><tr><th>Driver</th><th>Platform</th><th>Dependencies</th></tr>
+<tr><td><tt class="docutils literal"><span class="pre">winapi_driver</span></tt></td><td>Windows</td><td>None (GDI)</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">cocoa_driver</span></tt></td><td>macOS</td><td>None (AppKit)</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">x11_driver</span></tt></td><td>Linux/BSD</td><td>libX11, libXft</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">gtk4_driver</span></tt></td><td>Linux/BSD</td><td>GTK4, Cairo, Pango</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">sdl3_driver</span></tt></td><td>Cross-platform</td><td>SDL3, SDL3_ttf</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">sdl2_driver</span></tt></td><td>Cross-platform</td><td>SDL2, SDL2_ttf</td></tr>
+</table><p>The native platform drivers (WinAPI, Cocoa, X11) need zero external dependencies. The SDL and GTK4 drivers exist for portability or when those toolkits are already in use.</p>
+
+<h1 id="drivers-and-adapters">Drivers and adapters</h1><p>Apart from drivers, I also expect <em>adapter</em> modules to be useful.</p>
+<p>A driver is the component that provides the real implementation for a relay. An adapter is a component that sits on top of an existing relay and transforms or augments its behavior. It does not own the boundary; it wraps it.</p>
+<p>Logging is the simplest example. Suppose the main module already called <tt class="docutils literal"><span class="pre">initSdl3Driver()</span></tt>, so <tt class="docutils literal"><span class="pre">pollEventRelay</span></tt> now points to the SDL-backed implementation. An adapter can capture that current relay, install a new one, and forward to the original:</p>
+<pre class="listing"><span class="Keyword">var</span> <span class="Identifier">previousPollEvent</span><span class="Punctuation">:</span> <span class="Keyword">proc</span> <span class="Punctuation">(</span><span class="Identifier">e</span><span class="Punctuation">:</span> <span class="Keyword">var</span> <span class="Identifier">Event</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">bool</span> <span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">nimcall</span><span class="Operator">.</span><span class="Punctuation">}</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">loggingPollEvent</span><span class="Punctuation">(</span><span class="Identifier">e</span><span class="Punctuation">:</span> <span class="Keyword">var</span> <span class="Identifier">Event</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">bool</span> <span class="Operator">=</span>
+  <span class="Identifier">result</span> <span class="Operator">=</span> <span class="Identifier">previousPollEvent</span><span class="Punctuation">(</span><span class="Identifier">e</span><span class="Punctuation">)</span>
+  <span class="Keyword">if</span> <span class="Identifier">result</span><span class="Punctuation">:</span>
+    <span class="Identifier">echo</span> <span class="StringLit">&quot;event kind: &quot;</span><span class="Punctuation">,</span> <span class="Identifier">e</span><span class="Operator">.</span><span class="Identifier">kind</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">installEventLoggingAdapter</span><span class="Operator">*</span><span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Identifier">previousPollEvent</span> <span class="Operator">=</span> <span class="Identifier">pollEventRelay</span>
+  <span class="Identifier">pollEventRelay</span> <span class="Operator">=</span> <span class="Identifier">loggingPollEvent</span></pre><p>Then the main module can say:</p>
+<pre class="listing"><span class="Identifier">initSdl3Driver</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+<span class="Identifier">installEventLoggingAdapter</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+<span class="Identifier">mainLoop</span><span class="Punctuation">(</span><span class="Punctuation">)</span></pre><p>The installation order matters: the driver goes first, the adapter goes afterwards. Otherwise the adapter would only wrap the default no-op implementation.</p>
+<p>This can be generalized. An adapter could log arguments and return values, measure execution time, translate data formats, filter calls, or enforce invariants before forwarding to the previous relay. In that sense, drivers <em>provide</em> relays while adapters <em>decorate</em> relays.</p>
+
+<h1 id="why-not-objects-methods-or-interfacesqmark">Why not objects, methods, or interfaces?</h1><p>For some problems they are the right tool. For this one they are often worse.</p>
+<p>An OO interface would force the program to manufacture a driver object, store it somewhere, and pass it around or hide it in a singleton. But the operations we want are already procedures: <tt class="docutils literal"><span class="pre">pollEvent</span></tt>, <tt class="docutils literal"><span class="pre">drawText</span></tt>, <tt class="docutils literal"><span class="pre">getClipboardText</span></tt>, <tt class="docutils literal"><span class="pre">sleep</span></tt>. Turning them into methods adds indirection in the source model, not clarity.</p>
+<p>Relays preserve the natural shape of the API. Call sites still look like ordinary standard library calls:</p>
+<pre class="listing"><span class="Keyword">if</span> <span class="Identifier">pollEvent</span><span class="Punctuation">(</span><span class="Identifier">ev</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+  <span class="Identifier">handle</span><span class="Punctuation">(</span><span class="Identifier">ev</span><span class="Punctuation">)</span>
+<span class="Identifier">refresh</span><span class="Punctuation">(</span><span class="Punctuation">)</span></pre><p>That is the real win. The users of the API do not care which backend is active; they care that the operation exists.</p>
+
+<h1 id="relays-and-replays">Relays and replays</h1><p>Relays also make testing easier. A test can install a tiny fake driver:</p>
+<pre class="listing"><span class="Keyword">proc</span> <span class="Identifier">fakePollEvent</span><span class="Punctuation">(</span><span class="Identifier">e</span><span class="Punctuation">:</span> <span class="Keyword">var</span> <span class="Identifier">Event</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">bool</span> <span class="Operator">=</span>
+  <span class="Identifier">e</span><span class="Operator">.</span><span class="Identifier">kind</span> <span class="Operator">=</span> <span class="Identifier">evQuit</span>
+  <span class="Identifier">result</span> <span class="Operator">=</span> <span class="Identifier">true</span>
+
+<span class="Identifier">pollEventRelay</span> <span class="Operator">=</span> <span class="Identifier">fakePollEvent</span></pre><p>Then the test exercises the portable code without SDL, without a real window, without platform setup. For standard library code this is a significant advantage: the boundary stays narrow and mockable.</p>
+<p>For richer tests, the same idea scales to <em>queue logging and replay</em>. This maps naturally to <tt class="docutils literal"><span class="pre">uirelays/input.nim</span></tt> where event input goes through <tt class="docutils literal"><span class="pre">inputRelays.pollEvent</span></tt>.</p>
+<p>The adapter pattern is:</p>
+<ul class="simple"><li>capture the current <tt class="docutils literal"><span class="pre">inputRelays.pollEvent</span></tt> as <tt class="docutils literal"><span class="pre">previousPollEvent</span></tt>;</li>
+<li>install a logging wrapper that forwards to the previous relay and stores returned events into a queue;</li>
+<li>later, replace <tt class="docutils literal"><span class="pre">inputRelays.pollEvent</span></tt> with a replay proc that drains the recorded queue instead of asking the backend.</li>
+</ul>
+<p>In practice:</p>
+<pre class="listing"><span class="Keyword">import</span> <span class="Identifier">uirelays</span><span class="Operator">/</span><span class="Identifier">input</span>
+
+<span class="Keyword">var</span> <span class="Identifier">previousPollEvent</span><span class="Punctuation">:</span> <span class="Keyword">proc</span> <span class="Punctuation">(</span><span class="Identifier">e</span><span class="Punctuation">:</span> <span class="Keyword">var</span> <span class="Identifier">Event</span><span class="Punctuation">;</span> <span class="Identifier">flags</span><span class="Punctuation">:</span> <span class="Identifier">set</span><span class="Punctuation">[</span><span class="Identifier">InputFlag</span><span class="Punctuation">]</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">bool</span> <span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">nimcall</span><span class="Operator">.</span><span class="Punctuation">}</span>
+<span class="Keyword">var</span> <span class="Identifier">recordedEvents</span><span class="Punctuation">:</span> <span class="Identifier">seq</span><span class="Punctuation">[</span><span class="Identifier">Event</span><span class="Punctuation">]</span>
+<span class="Keyword">var</span> <span class="Identifier">replayPos</span> <span class="Operator">=</span> <span class="DecNumber">0</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">loggingPollEvent</span><span class="Punctuation">(</span><span class="Identifier">e</span><span class="Punctuation">:</span> <span class="Keyword">var</span> <span class="Identifier">Event</span><span class="Punctuation">;</span> <span class="Identifier">flags</span><span class="Punctuation">:</span> <span class="Identifier">set</span><span class="Punctuation">[</span><span class="Identifier">InputFlag</span><span class="Punctuation">]</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">bool</span> <span class="Operator">=</span>
+  <span class="Identifier">result</span> <span class="Operator">=</span> <span class="Identifier">previousPollEvent</span><span class="Punctuation">(</span><span class="Identifier">e</span><span class="Punctuation">,</span> <span class="Identifier">flags</span><span class="Punctuation">)</span>
+  <span class="Keyword">if</span> <span class="Identifier">result</span><span class="Punctuation">:</span>
+    <span class="Identifier">recordedEvents</span><span class="Operator">.</span><span class="Identifier">add</span> <span class="Identifier">e</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">installEventLogger</span><span class="Operator">*</span><span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Identifier">previousPollEvent</span> <span class="Operator">=</span> <span class="Identifier">inputRelays</span><span class="Operator">.</span><span class="Identifier">pollEvent</span>
+  <span class="Identifier">inputRelays</span><span class="Operator">.</span><span class="Identifier">pollEvent</span> <span class="Operator">=</span> <span class="Identifier">loggingPollEvent</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">replayPollEvent</span><span class="Punctuation">(</span><span class="Identifier">e</span><span class="Punctuation">:</span> <span class="Keyword">var</span> <span class="Identifier">Event</span><span class="Punctuation">;</span> <span class="Identifier">flags</span><span class="Punctuation">:</span> <span class="Identifier">set</span><span class="Punctuation">[</span><span class="Identifier">InputFlag</span><span class="Punctuation">]</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">bool</span> <span class="Operator">=</span>
+  <span class="Keyword">if</span> <span class="Identifier">replayPos</span> <span class="Operator">&lt;</span> <span class="Identifier">recordedEvents</span><span class="Operator">.</span><span class="Identifier">len</span><span class="Punctuation">:</span>
+    <span class="Identifier">e</span> <span class="Operator">=</span> <span class="Identifier">recordedEvents</span><span class="Punctuation">[</span><span class="Identifier">replayPos</span><span class="Punctuation">]</span>
+    <span class="Identifier">inc</span> <span class="Identifier">replayPos</span>
+    <span class="Identifier">result</span> <span class="Operator">=</span> <span class="Identifier">true</span>
+  <span class="Keyword">else</span><span class="Punctuation">:</span>
+    <span class="Identifier">result</span> <span class="Operator">=</span> <span class="Identifier">false</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">startReplay</span><span class="Operator">*</span><span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Identifier">replayPos</span> <span class="Operator">=</span> <span class="DecNumber">0</span>
+  <span class="Identifier">inputRelays</span><span class="Operator">.</span><span class="Identifier">pollEvent</span> <span class="Operator">=</span> <span class="Identifier">replayPollEvent</span></pre><p>This gives deterministic UI tests:</p>
+<ol class="simple"><li>run once against a real backend and record events;</li>
+<li>run many times in replay mode and assert behavior;</li>
+<li>compare rendered state, widget trees, or command output.</li>
+</ol>
+<p>The useful part is that nothing above <tt class="docutils literal"><span class="pre">pollEvent</span></tt> needs to know whether events are live or replayed. All that changes is one relay assignment.</p>
+<p>For this to work well long-term, <tt class="docutils literal"><span class="pre">Event</span></tt> should be a <em>closed</em> and serialization-friendly type: no backend-owned pointers, no hidden resources, no open class hierarchy with unknown payload shapes. Otherwise recorded traces become fragile or non-portable.</p>
+<p><tt class="docutils literal"><span class="pre">uirelays/input.nim</span></tt> already follows this rule. <tt class="docutils literal"><span class="pre">Event</span></tt> is a plain object built from enums, sets, integers, and a fixed-size UTF-8 char array. That is exactly what replay needs: the value can be copied, queued, written to disk, read back, and compared deterministically.</p>
+<p>The same principle applies to output. Screen operations should also be captured as a closed stream of serializable actions (<tt class="docutils literal"><span class="pre">fillRect</span></tt>, <tt class="docutils literal"><span class="pre">drawText</span></tt>, <tt class="docutils literal"><span class="pre">drawLine</span></tt>, <tt class="docutils literal"><span class="pre">setCursor</span></tt>, ... plus value-type arguments like <tt class="docutils literal"><span class="pre">Rect</span></tt>, <tt class="docutils literal"><span class="pre">Color</span></tt>, <tt class="docutils literal"><span class="pre">TextExtent</span></tt>). In <tt class="docutils literal"><span class="pre">uirelays/screen.nim</span></tt> the API is already close to this shape: calls use mostly plain values and opaque integer handles (<tt class="docutils literal"><span class="pre">Font</span></tt>/<tt class="docutils literal"><span class="pre">Image</span></tt>) instead of backend pointers.</p>
+<p>That means CI can validate both sides:</p>
+<ol class="simple"><li>record input events and replay them;</li>
+<li>record emitted screen actions and compare them to a golden trace.</li>
+</ol>
+<p>So tests become full log-and-replay checks of the UI contract: same input trace in, same output action trace out.</p>
+<p>With this style, you can also insert normalizations while logging (coalesce mouse-move bursts, strip timing jitter, remap platform-specific keys) so replay traces remain small and stable across machines.</p>
+
+<h1 id="relays-for-memory-and-file-islasho">Relays for memory and file I/O</h1><p>The same relay idea applies below the UI stack, in memory management. If the allocator boundary is expressed as relays like <tt class="docutils literal"><span class="pre">allocPages</span></tt> and <tt class="docutils literal"><span class="pre">deallocPages</span></tt>, the memory manager can be tested against instrumented backends without changing its core logic.</p>
+<p>That gives two immediate benefits:</p>
+<ol class="simple"><li>leak detection becomes straightforward: a tracking backend records every page allocation and free, then reports unmatched allocations at shutdown;</li>
+<li>OOM resilience testing becomes deterministic: a fixed-size heap backend refuses allocations after a configured page budget, so code paths for allocation failure are exercised in CI on every run.</li>
+</ol>
+<p>In other words, page allocation relays turn &quot;hard to reproduce in production&quot; memory failures into normal, scriptable test scenarios.</p>
+<p>File I/O is another useful relay boundary. Even a basic <tt class="docutils literal"><span class="pre">open</span></tt> call can be routed through a relay so plugin execution uses a restricted file policy instead of raw host access.</p>
+<p>For Nimony plugins, a sandbox override for <tt class="docutils literal"><span class="pre">open</span></tt> can enforce a simple allow-list:</p>
+<ul class="simple"><li>paths under the current project directory;</li>
+<li>paths under <tt class="docutils literal"><span class="pre">nimcache/</span></tt>.</li>
+</ul>
+<p>Everything else is rejected. This is only a mild protection model, but it still prevents plugins from casually reading arbitrary disk contents outside the intended workspace.</p>
+<p>The design benefit is the same as everywhere else in this article: policy changes are done by swapping a relay implementation, while the portable API surface stays stable.</p>
+
+<h1 id="uirelays-today">uirelays today</h1><p><a class="reference external" href="https://github.com/nim-lang/uirelays">uirelays</a> is available now and works with Nim 2. Nimony is not yet ready to compile it, but nothing in the design requires new or complex language features -- proc variables, objects, and modules are all it takes. When Nimony is ready, the code will carry over unchanged.</p>
+<p>As a user of the library you do not need to think about relays at all. You <tt class="docutils literal"><span class="pre">import uirelays</span></tt>, call <tt class="docutils literal"><span class="pre">createWindow</span></tt>, <tt class="docutils literal"><span class="pre">drawText</span></tt>, <tt class="docutils literal"><span class="pre">fillRect</span></tt>, <tt class="docutils literal"><span class="pre">pollEvent</span></tt> and friends, and the right backend is selected automatically for your platform. The relay machinery is an implementation detail that stays out of your way.</p>
+<p>Nimony's standard library will use the same idea for the parts that sit at the boundary between portable code and the outside world. Here in particular the <tt class="docutils literal"><span class="pre">allocPages/deallocPages</span></tt> relays will be useful for embedded devices and hardening against memory constraints. </p>
+
+
+
+
+<script>window.markdeepOptions = {mode: 'html'};</script>
+<script src="markdeep/markdeep.min.js"></script>
+</div>
+
+<small>Generated: 2026-04-24 07:47:43 UTC</small>
+</div>
+</body>
+</html>

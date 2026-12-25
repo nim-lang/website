@@ -1,0 +1,204 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+
+<title>A new runtime for Nim</title>
+<link rel="stylesheet" href="style/blog.css?dummy=here3">
+
+<meta property="og:title" content="A new runtime for Nim" />
+<meta property="og:site_name" content="Nim Programming Language Personal Blog" />
+<meta property="og:type" content="website" />
+
+</head>
+<body>
+<div class="document" id="container">
+
+<header>
+    <h1 class="title">Araq's Musings</h1>
+</header>
+
+
+<div id="main" role="main">
+  
+<h1 id="a-new-runtime-for-nim">A new runtime for Nim</h1><p><em>2019-03-26</em></p>
+<p>In this blog post I explore how the <em>full</em> Nim language can be used without a tracing garbage collector. Since strings and sequences in Nim can also be implemented with destructors the puzzle to solve is what to do with Nim's <tt class="docutils literal"><span class="pre">ref</span></tt> pointers and <tt class="docutils literal"><span class="pre">new</span></tt> keyword.</p>
+<p>So let's talk about Pascal from the '70s. Back then some Pascal implementations lacked its <tt class="docutils literal"><span class="pre">dispose</span></tt> statement, Pascal's name for what C calls <tt class="docutils literal"><span class="pre">free</span></tt> and C++ calls <tt class="docutils literal"><span class="pre">delete</span></tt>. It is not clear to me whether this lack of <tt class="docutils literal"><span class="pre">dispose</span></tt> was an oversight or a deliberate design decision.</p>
+<p>However, in Ada <tt class="docutils literal"><span class="pre">new</span></tt> is a language keyword and a safe operation, whereas a <tt class="docutils literal"><span class="pre">dispose</span></tt> operation needs to be instantiated explicitly via <tt class="docutils literal"><span class="pre">Ada.Unchecked_Deallocation</span></tt>. Allocation is safe, deallocation is unsafe.</p>
+<p>Obviously these languages longed for a garbage collector to bring them the complete memory safety they were after. 50 years later and not only do commonly used implementations of Ada and Pascal <strong>still</strong> lack a garbage collector, there are new languages like Rust and Swift which have some semi automatic memory management but lack any <em>tracing</em> GC technology. What happened? Hardware advanced to a point where memory management and data type layouts are very important for performance, memory access became much slower compared to the CPU, and heap sizes are now measured in Giga- and Terabytes.</p>
+<p>Another problem is that tracing GC algorithms are selfish; they only work well when a lot of information about the potential &quot;root set&quot; is available, this makes interoperability between different garbage collectors (and thus between different programming language implementations) quite challenging.</p>
+
+<h2 id="reference-counting">Reference counting</h2><p>So tracing is &quot;out&quot;, let's have a look at reference counting (RC). RC is incomplete, it cannot deal with cyclic data structures. Every known solution to the dynamic cycle detection/reclamation strategy is some form of tracing:</p>
+<ol class="simple"><li>&quot;Trial deletion&quot; is a trace of a local subgraph. Unfortunately the subgraph can be as large as the set of live objects.</li>
+<li>A &quot;backup&quot; mark and sweep GC is a global tracing algorithm.</li>
+</ol>
+<p>One way of looking at this problem is that RC cannot deal with cycles because it too <em>eager</em>, it increments the counters even for back references or any other reference that produces a cycle. And after we break up the cycles manually with <tt class="docutils literal"><span class="pre">weak</span></tt> pointer annotations or similar, we're still left with RC's inherent runtime costs which are very hard to optimize away completely.</p>
+<p>Nim's default GC is a deferred reference counting GC. That means that stack slot updates do not cause RC operations. Only pointers on the heap are counted. Since Nim uses thread local heaps the increments and decrements are not atomic. As an experiment I replaced them with atomic operations. The goal was to estimate the costs of atomic reference counting. The result was that on my Haswell CPU bootstrapping time for the Nim compiler itself increased from 4.2s to 4.4s, a slowdown of 5%. And there is no contention on these operations as everything is still single threaded. This suggests to me that reference counting should not be the default implementation strategy for Nim's <tt class="docutils literal"><span class="pre">ref</span></tt> and we need to look at other solutions.</p>
+
+<h2 id="manual-dispose">Manual dispose</h2><p>A GC was added to Nim because back then this seemed like the best solution to ensure memory safety. In the meantime programming language research advanced and there are solutions that can give us memory safety without a GC.</p>
+<p>Rust-like borrowing extensions are not the only mechanism to accomplish this, there are many different solutions to explore.</p>
+<p>So let's consider manual <tt class="docutils literal"><span class="pre">dispose</span></tt> calls. Can we have them and memory safety at the same time? Yes! And a couple of experimental programming languages (<a class="reference external" href="http://www.cs.bu.edu/techreports/pdf/2005-006-cuckoo.pdf">Cockoo</a> and some <a class="reference external" href="https://www.microsoft.com/en-us/research/wp-content/uploads/2017/03/kedia2017mem.pdf">dialect of C#</a>) implemented this solution. One key insight is that <tt class="docutils literal"><span class="pre">new</span></tt>/<tt class="docutils literal"><span class="pre">dispose</span></tt> need to provide a type-safe interface, the memory is served by type-specific memory allocators. That means that the memory used up for type <tt class="docutils literal"><span class="pre">T</span></tt> will only be reused for other instances of type <tt class="docutils literal"><span class="pre">T</span></tt>.</p>
+<p>Here is an example that shows what this means in practice:</p>
+<pre class="listing"><span class="Keyword">type</span>
+  <span class="Identifier">Node</span> <span class="Operator">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+    <span class="Identifier">data</span><span class="Punctuation">:</span> <span class="Identifier">int</span>
+
+<span class="Keyword">var</span> <span class="Identifier">x</span> <span class="Operator">=</span> <span class="Identifier">Node</span><span class="Punctuation">(</span><span class="Identifier">data</span><span class="Punctuation">:</span> <span class="DecNumber">3</span><span class="Punctuation">)</span>
+<span class="Keyword">let</span> <span class="Identifier">dangling</span> <span class="Operator">=</span> <span class="Identifier">x</span>
+<span class="Identifier">assert</span> <span class="Identifier">dangling</span><span class="Operator">.</span><span class="Identifier">data</span> <span class="Operator">==</span> <span class="DecNumber">3</span>
+<span class="Identifier">dispose</span><span class="Punctuation">(</span><span class="Identifier">x</span><span class="Punctuation">)</span>
+<span class="Identifier">x</span> <span class="Operator">=</span> <span class="Identifier">Node</span><span class="Punctuation">(</span><span class="Identifier">data</span><span class="Punctuation">:</span> <span class="DecNumber">4</span><span class="Punctuation">)</span>
+<span class="Identifier">assert</span> <span class="Identifier">dangling</span><span class="Operator">.</span><span class="Identifier">data</span> <span class="Keyword">in</span> <span class="Punctuation">{</span><span class="DecNumber">3</span><span class="Punctuation">,</span> <span class="DecNumber">4</span><span class="Punctuation">}</span></pre><p>Usually accessing <tt class="docutils literal"><span class="pre">dangling.data</span></tt> would be a &quot;use after free&quot; bug but since <tt class="docutils literal"><span class="pre">dispose</span></tt> returns the memory to a type-safe memory pool we know that <tt class="docutils literal"><span class="pre">x = Node(data: 4)</span></tt> will allocate memory from the same pool; either by re-using the object that previously had the value 3 (then we know that <tt class="docutils literal"><span class="pre">dangling.data == 4</span></tt>) or by creating a fresh object (then we know <tt class="docutils literal"><span class="pre">dangling.data == 3</span></tt>).</p>
+<p>Type-specific allocation turns every &quot;use after free&quot; bug into a logical bug but no memory corruption can happen. So ... we have already accomplished &quot;memory safety without a GC&quot;. It didn't require a borrow checker nor an advanced type system. It is interesting to compare this to an example that uses array indexing instead of pointers:</p>
+<pre class="listing"><span class="Keyword">type</span>
+  <span class="Identifier">Node</span> <span class="Operator">=</span> <span class="Keyword">object</span>
+    <span class="Identifier">data</span><span class="Punctuation">:</span> <span class="Identifier">int</span>
+
+<span class="Keyword">var</span> <span class="Identifier">nodes</span><span class="Punctuation">:</span> <span class="Identifier">array</span><span class="Punctuation">[</span><span class="DecNumber">4</span><span class="Punctuation">,</span> <span class="Identifier">Node</span><span class="Punctuation">]</span>
+
+<span class="Keyword">var</span> <span class="Identifier">x</span> <span class="Operator">=</span> <span class="DecNumber">1</span>
+<span class="Identifier">nodes</span><span class="Punctuation">[</span><span class="Identifier">x</span><span class="Punctuation">]</span> <span class="Operator">=</span> <span class="Identifier">Node</span><span class="Punctuation">(</span><span class="Identifier">data</span><span class="Punctuation">:</span> <span class="DecNumber">3</span><span class="Punctuation">)</span>
+<span class="Keyword">let</span> <span class="Identifier">dangling</span> <span class="Operator">=</span> <span class="Identifier">x</span>
+<span class="Identifier">assert</span> <span class="Identifier">nodes</span><span class="Punctuation">[</span><span class="Identifier">dangling</span><span class="Punctuation">]</span><span class="Operator">.</span><span class="Identifier">data</span> <span class="Operator">==</span> <span class="DecNumber">3</span>
+<span class="Identifier">nodes</span><span class="Punctuation">[</span><span class="Identifier">x</span><span class="Punctuation">]</span> <span class="Operator">=</span> <span class="Identifier">Node</span><span class="Punctuation">(</span><span class="Identifier">data</span><span class="Punctuation">:</span> <span class="DecNumber">4</span><span class="Punctuation">)</span>
+<span class="Identifier">assert</span> <span class="Identifier">nodes</span><span class="Punctuation">[</span><span class="Identifier">dangling</span><span class="Punctuation">]</span><span class="Operator">.</span><span class="Identifier">data</span> <span class="Operator">==</span> <span class="DecNumber">4</span></pre><p>So if the allocator re-uses dispose'd memory as quickly as possible we can reproduce the same results as the array version. However, this mechanism produces different results than the GC version:</p>
+<pre class="listing"><span class="Keyword">type</span>
+  <span class="Identifier">Node</span> <span class="Operator">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+    <span class="Identifier">data</span><span class="Punctuation">:</span> <span class="Identifier">int</span>
+
+<span class="Keyword">var</span> <span class="Identifier">x</span> <span class="Operator">=</span> <span class="Identifier">Node</span><span class="Punctuation">(</span><span class="Identifier">data</span><span class="Punctuation">:</span> <span class="DecNumber">3</span><span class="Punctuation">)</span>
+<span class="Keyword">let</span> <span class="Identifier">dangling</span> <span class="Operator">=</span> <span class="Identifier">x</span>
+<span class="Identifier">assert</span> <span class="Identifier">dangling</span><span class="Operator">.</span><span class="Identifier">data</span> <span class="Operator">==</span> <span class="DecNumber">3</span>
+<span class="Identifier">x</span> <span class="Operator">=</span> <span class="Identifier">Node</span><span class="Punctuation">(</span><span class="Identifier">data</span><span class="Punctuation">:</span> <span class="DecNumber">4</span><span class="Punctuation">)</span>
+<span class="Comment"># note: the 'dangling' pointer keeps the object alive</span>
+<span class="Comment"># and so the value is still 3:</span>
+<span class="Identifier">assert</span> <span class="Identifier">dangling</span><span class="Operator">.</span><span class="Identifier">data</span> <span class="Operator">==</span> <span class="DecNumber">3</span></pre><p>The GC transforms the use-after-free bug into hopefully correct behaviour -- or into logical memory leaks as <em>liveness</em> is approximated by <em>reachability</em>. Programmers are encouraged to not think about memory and resource management, but in my experience thinking a <em>little</em> about these is required for writing robust software.</p>
+<p>Philosophy aside, porting code that uses garbage collection over to code that has to use manual <tt class="docutils literal"><span class="pre">dispose</span></tt> calls everywhere which can then produce subtle changes in behaviour is not a good solution. However, we will keep in mind that type-safe memory reuse is all that it takes for memory safety.</p>
+<p>This is not &quot;cheating&quot; either, for example <a class="reference external" href="https://www.usenix.org/legacy/event/sec10/tech/full_papers/Akritidis.pdf">https://www.usenix.org/legacy/event/sec10/tech/full_papers/Akritidis.pdf</a> also tries to mitigate memory handling bugs with this idea.</p>
+
+<h2 id="owned-ref">Owned ref</h2><p>The pointer has been called the &quot;goto of data structures&quot; and much like &quot;goto&quot; got replaced by &quot;structured control flow&quot; like <tt class="docutils literal"><span class="pre">if</span></tt> and <tt class="docutils literal"><span class="pre">while</span></tt> statements, maybe <tt class="docutils literal"><span class="pre">ref</span></tt> also needs to be split into different types? The &quot;Ownership You Can Count On&quot; <a class="reference external" href="https://researcher.watson.ibm.com/researcher/files/us-bacon/Dingle07Ownership.pdf">paper</a> proposes such a split.</p>
+<p>We distinguish between <tt class="docutils literal"><span class="pre">ref</span></tt> and <tt class="docutils literal"><span class="pre">owned ref</span></tt> pointers. Owned pointers cannot be duplicated, they can only be moved so they are very much like C++'s <tt class="docutils literal"><span class="pre">unique_ptr</span></tt>. When an owned pointer disappears, the memory it refers to is deallocated. Unowned refs are reference counted. When the owned ref disappears it is checked that no dangling <tt class="docutils literal"><span class="pre">ref</span></tt> exists; the reference count must be zero. The reference counting only has to be done for debug builds in order to detect dangling pointers easily and in a deterministic way. In a release build the RC operations can be left out and with a type based allocator we still have memory safety!</p>
+<p>Nim's <tt class="docutils literal"><span class="pre">new</span></tt> returns an owned ref, you can pass an owned ref to either an owned ref or to an unowned ref. <tt class="docutils literal"><span class="pre">owned ref</span></tt> helps the compiler in figuring out a graph traversal that is free of cycles. The creation of cycles is prevented at compile-time.</p>
+<p>Let's look at some examples:</p>
+<pre class="listing"><span class="Keyword">type</span>
+  <span class="Identifier">Node</span> <span class="Operator">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+    <span class="Identifier">data</span><span class="Punctuation">:</span> <span class="Identifier">int</span>
+
+<span class="Keyword">var</span> <span class="Identifier">x</span> <span class="Operator">=</span> <span class="Identifier">Node</span><span class="Punctuation">(</span><span class="Identifier">data</span><span class="Punctuation">:</span> <span class="DecNumber">3</span><span class="Punctuation">)</span> <span class="Comment"># inferred to be an ``owned ref``</span>
+<span class="Keyword">let</span> <span class="Identifier">dangling</span><span class="Punctuation">:</span> <span class="Identifier">Node</span> <span class="Operator">=</span> <span class="Identifier">x</span> <span class="Comment"># unowned ref</span>
+<span class="Identifier">assert</span> <span class="Identifier">dangling</span><span class="Operator">.</span><span class="Identifier">data</span> <span class="Operator">==</span> <span class="DecNumber">3</span>
+<span class="Identifier">x</span> <span class="Operator">=</span> <span class="Identifier">Node</span><span class="Punctuation">(</span><span class="Identifier">data</span><span class="Punctuation">:</span> <span class="DecNumber">4</span><span class="Punctuation">)</span> <span class="Comment"># destroys x! But x has dangling refs --&gt; abort.</span></pre><p>We need to fix this by setting <tt class="docutils literal"><span class="pre">dangling</span></tt> to <tt class="docutils literal"><span class="pre">nil</span></tt>:</p>
+<pre class="listing"><span class="Keyword">type</span>
+  <span class="Identifier">Node</span> <span class="Operator">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+    <span class="Identifier">data</span><span class="Punctuation">:</span> <span class="Identifier">int</span>
+
+<span class="Keyword">var</span> <span class="Identifier">x</span> <span class="Operator">=</span> <span class="Identifier">Node</span><span class="Punctuation">(</span><span class="Identifier">data</span><span class="Punctuation">:</span> <span class="DecNumber">3</span><span class="Punctuation">)</span> <span class="Comment"># inferred to be an ``owned ref``</span>
+<span class="Keyword">let</span> <span class="Identifier">dangling</span><span class="Punctuation">:</span> <span class="Identifier">Node</span> <span class="Operator">=</span> <span class="Identifier">x</span> <span class="Comment"># unowned ref</span>
+<span class="Identifier">assert</span> <span class="Identifier">dangling</span><span class="Operator">.</span><span class="Identifier">data</span> <span class="Operator">==</span> <span class="DecNumber">3</span>
+<span class="Identifier">dangling</span> <span class="Operator">=</span> <span class="Keyword">nil</span>
+<span class="Comment"># reassignment causes the memory of what ``x`` points to to be freed:</span>
+<span class="Identifier">x</span> <span class="Operator">=</span> <span class="Identifier">Node</span><span class="Punctuation">(</span><span class="Identifier">data</span><span class="Punctuation">:</span> <span class="DecNumber">4</span><span class="Punctuation">)</span>
+<span class="Comment"># accessing 'dangling' here is invalid as it is nil.</span>
+<span class="Comment"># at scope exit the memory of what ``x`` points to is freed</span></pre><p>While at first sight it looks bad that this is only detected at runtime, I consider this mostly an implementation detail -- static analysis with abstract interpretation will catch on and find most of these problems at compile time. The programmer needs to prove that no dangling refs exist -- justifying the required and explicit assignment of <tt class="docutils literal"><span class="pre">dangling = nil</span></tt>.</p>
+<p>This is how a doubly linked list looks like under this new model:</p>
+<pre class="listing"><span class="Keyword">type</span>
+  <span class="Identifier">Node</span><span class="Operator">*</span><span class="Punctuation">[</span><span class="Identifier">T</span><span class="Punctuation">]</span> <span class="Operator">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+    <span class="Identifier">prev</span><span class="Operator">*:</span> <span class="Identifier">Node</span><span class="Punctuation">[</span><span class="Identifier">T</span><span class="Punctuation">]</span>
+    <span class="Identifier">next</span><span class="Operator">*:</span> <span class="Identifier">owned</span> <span class="Identifier">Node</span><span class="Punctuation">[</span><span class="Identifier">T</span><span class="Punctuation">]</span>
+    <span class="Identifier">value</span><span class="Operator">*:</span> <span class="Identifier">T</span>
+  
+  <span class="Identifier">List</span><span class="Operator">*</span><span class="Punctuation">[</span><span class="Identifier">T</span><span class="Punctuation">]</span> <span class="Operator">=</span> <span class="Keyword">object</span>
+    <span class="Identifier">tail</span><span class="Operator">*:</span> <span class="Identifier">Node</span><span class="Punctuation">[</span><span class="Identifier">T</span><span class="Punctuation">]</span>
+    <span class="Identifier">head</span><span class="Operator">*:</span> <span class="Identifier">owned</span> <span class="Identifier">Node</span><span class="Punctuation">[</span><span class="Identifier">T</span><span class="Punctuation">]</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">append</span><span class="Punctuation">[</span><span class="Identifier">T</span><span class="Punctuation">]</span><span class="Punctuation">(</span><span class="Identifier">list</span><span class="Punctuation">:</span> <span class="Keyword">var</span> <span class="Identifier">List</span><span class="Punctuation">[</span><span class="Identifier">T</span><span class="Punctuation">]</span><span class="Punctuation">;</span> <span class="Identifier">elem</span><span class="Punctuation">:</span> <span class="Identifier">owned</span> <span class="Identifier">Node</span><span class="Punctuation">[</span><span class="Identifier">T</span><span class="Punctuation">]</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Identifier">elem</span><span class="Operator">.</span><span class="Identifier">next</span> <span class="Operator">=</span> <span class="Keyword">nil</span>
+  <span class="Identifier">elem</span><span class="Operator">.</span><span class="Identifier">prev</span> <span class="Operator">=</span> <span class="Identifier">list</span><span class="Operator">.</span><span class="Identifier">tail</span>
+  <span class="Keyword">if</span> <span class="Identifier">list</span><span class="Operator">.</span><span class="Identifier">tail</span> <span class="Operator">!=</span> <span class="Keyword">nil</span><span class="Punctuation">:</span>
+    <span class="Identifier">assert</span><span class="Punctuation">(</span><span class="Identifier">list</span><span class="Operator">.</span><span class="Identifier">tail</span><span class="Operator">.</span><span class="Identifier">next</span> <span class="Operator">==</span> <span class="Keyword">nil</span><span class="Punctuation">)</span>
+    <span class="Identifier">list</span><span class="Operator">.</span><span class="Identifier">tail</span><span class="Operator">.</span><span class="Identifier">next</span> <span class="Operator">=</span> <span class="Identifier">elem</span>
+  <span class="Identifier">list</span><span class="Operator">.</span><span class="Identifier">tail</span> <span class="Operator">=</span> <span class="Identifier">elem</span>
+  <span class="Keyword">if</span> <span class="Identifier">list</span><span class="Operator">.</span><span class="Identifier">head</span> <span class="Operator">==</span> <span class="Keyword">nil</span><span class="Punctuation">:</span> <span class="Identifier">list</span><span class="Operator">.</span><span class="Identifier">head</span> <span class="Operator">=</span> <span class="Identifier">elem</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">delete</span><span class="Punctuation">[</span><span class="Identifier">T</span><span class="Punctuation">]</span><span class="Punctuation">(</span><span class="Identifier">list</span><span class="Punctuation">:</span> <span class="Keyword">var</span> <span class="Identifier">List</span><span class="Punctuation">[</span><span class="Identifier">T</span><span class="Punctuation">]</span><span class="Punctuation">;</span> <span class="Identifier">elem</span><span class="Punctuation">:</span> <span class="Identifier">Node</span><span class="Punctuation">[</span><span class="Identifier">T</span><span class="Punctuation">]</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Keyword">if</span> <span class="Identifier">elem</span> <span class="Operator">==</span> <span class="Identifier">list</span><span class="Operator">.</span><span class="Identifier">tail</span><span class="Punctuation">:</span> <span class="Identifier">list</span><span class="Operator">.</span><span class="Identifier">tail</span> <span class="Operator">=</span> <span class="Identifier">elem</span><span class="Operator">.</span><span class="Identifier">prev</span>
+  <span class="Keyword">if</span> <span class="Identifier">elem</span> <span class="Operator">==</span> <span class="Identifier">list</span><span class="Operator">.</span><span class="Identifier">head</span><span class="Punctuation">:</span> <span class="Identifier">list</span><span class="Operator">.</span><span class="Identifier">head</span> <span class="Operator">=</span> <span class="Identifier">elem</span><span class="Operator">.</span><span class="Identifier">next</span>
+  <span class="Keyword">if</span> <span class="Identifier">elem</span><span class="Operator">.</span><span class="Identifier">next</span> <span class="Operator">!=</span> <span class="Keyword">nil</span><span class="Punctuation">:</span> <span class="Identifier">elem</span><span class="Operator">.</span><span class="Identifier">next</span><span class="Operator">.</span><span class="Identifier">prev</span> <span class="Operator">=</span> <span class="Identifier">elem</span><span class="Operator">.</span><span class="Identifier">prev</span>
+  <span class="Keyword">if</span> <span class="Identifier">elem</span><span class="Operator">.</span><span class="Identifier">prev</span> <span class="Operator">!=</span> <span class="Keyword">nil</span><span class="Punctuation">:</span> <span class="Identifier">elem</span><span class="Operator">.</span><span class="Identifier">prev</span><span class="Operator">.</span><span class="Identifier">next</span> <span class="Operator">=</span> <span class="Identifier">elem</span><span class="Operator">.</span><span class="Identifier">next</span></pre><p>Nim has closures which are basically <tt class="docutils literal"><span class="pre">(functionPointer, environmentRef)</span></tt> pairs. So <tt class="docutils literal"><span class="pre">owned</span></tt> also applies for closure. This is how callbacks are done:</p>
+<pre class="listing"><span class="Keyword">type</span>
+  <span class="Identifier">Label</span><span class="Operator">*</span> <span class="Operator">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <span class="Identifier">Widget</span>
+  <span class="Identifier">Button</span><span class="Operator">*</span> <span class="Operator">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <span class="Identifier">Widget</span>
+    <span class="Identifier">onclick</span><span class="Operator">*:</span> <span class="Identifier">seq</span><span class="Punctuation">[</span><span class="Identifier">owned</span> <span class="Keyword">proc</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">]</span> <span class="Comment"># when the button is deleted so are</span>
+                                <span class="Comment"># its onclick handlers.</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">clicked</span><span class="Operator">*</span><span class="Punctuation">(</span><span class="Identifier">b</span><span class="Punctuation">:</span> <span class="Identifier">Button</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Keyword">for</span> <span class="Identifier">x</span> <span class="Keyword">in</span> <span class="Identifier">b</span><span class="Operator">.</span><span class="Identifier">onclick</span><span class="Punctuation">:</span> <span class="Identifier">x</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">onclick</span><span class="Operator">*</span><span class="Punctuation">(</span><span class="Identifier">b</span><span class="Punctuation">:</span> <span class="Identifier">Button</span><span class="Punctuation">;</span> <span class="Identifier">handler</span><span class="Punctuation">:</span> <span class="Identifier">owned</span> <span class="Keyword">proc</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Identifier">onclick</span><span class="Operator">.</span><span class="Identifier">add</span> <span class="Identifier">handler</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">main</span> <span class="Operator">=</span>
+  <span class="Keyword">var</span> <span class="Identifier">label</span> <span class="Operator">=</span> <span class="Identifier">newLabel</span><span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Comment"># inferred to be 'owned'</span>
+  <span class="Keyword">var</span> <span class="Identifier">b</span> <span class="Operator">=</span> <span class="Identifier">newButton</span><span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Comment"># inferred to be 'owned'</span>
+  <span class="Keyword">var</span> <span class="Identifier">weakLabel</span><span class="Punctuation">:</span> <span class="Identifier">Label</span> <span class="Operator">=</span> <span class="Identifier">label</span> <span class="Comment"># we need to access it in the closure as unowned.</span>
+  
+  <span class="Identifier">b</span><span class="Operator">.</span><span class="Identifier">onclick</span> <span class="Keyword">proc</span><span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+    <span class="Comment"># error: cannot capture an owned 'label' as it is consumed in 'createUI'</span>
+    <span class="Identifier">label</span><span class="Operator">.</span><span class="Identifier">text</span> <span class="Operator">=</span> <span class="StringLit">&quot;button was clicked!&quot;</span>
+    <span class="Comment"># this needs to be written as:</span>
+    <span class="Identifier">weakLabel</span><span class="Operator">.</span><span class="Identifier">text</span> <span class="Operator">=</span> <span class="StringLit">&quot;button was clicked!&quot;</span>
+  
+  <span class="Identifier">createUI</span><span class="Punctuation">(</span><span class="Identifier">label</span><span class="Punctuation">,</span> <span class="Identifier">b</span><span class="Punctuation">)</span></pre><p>This is slightly messier than in today's Nim but we can add some syntactic sugar later like <tt class="docutils literal"><span class="pre">unowned(label).text = &quot;...&quot;</span></tt> or add a language rule like &quot;owned refs accessed in a closure are not owned&quot;. Notice how the type system prevents us from creating Swift's &quot;retain cycles&quot; at compile-time.</p>
+
+<h2 id="pros-and-cons">Pros and Cons</h2><p>This model has significant advantages:</p>
+<ul class="simple"><li>We can effectively use a shared memory heap, safely. Multi threading your code is much easier.</li>
+<li>Deallocation is deterministic and works with custom destructors.</li>
+<li>We can reason about aliasing, two owned refs cannot point to the same location and that's enforced at compile-time. We can even map <tt class="docutils literal"><span class="pre">owned ref</span></tt> to C's <tt class="docutils literal"><span class="pre">restrict</span></tt>'ed pointers.</li>
+<li>The runtime costs are much lower than C++'s <tt class="docutils literal"><span class="pre">shared_ptr</span></tt> or Swift's reference counting.</li>
+<li>The required runtime mechanisms easily map to weird, limited targets like webassembly or GPUs.</li>
+<li>Porting Nim code to take advantage of this alternative runtime amounts to adding the <tt class="docutils literal"><span class="pre">owned</span></tt> keyword to strategic places. The compiler's error messages will guide you.</li>
+<li>Since it doesn't use tracing the runtime is independent of the involved heap sizes. Heaps of terabytes or kilobytes in size make no difference.</li>
+<li>Doubly linked lists, trees and most other graph structures are easily modeled and don't need a borrow checker or other parametrized type system extensions.</li>
+</ul>
+<p>And of course, disadvantages:</p>
+<ul class="simple"><li>Dangling unowned refs cause a program abort and are not detected statically. However, in the longer run I expect static analysis to catch up and find most problems statically, much like array indexing can be proved correct these days for the important cases.</li>
+<li>You need to port your code and add <tt class="docutils literal"><span class="pre">owned</span></tt> annotations.</li>
+<li><tt class="docutils literal"><span class="pre">nil</span></tt> as a possible value for <tt class="docutils literal"><span class="pre">ref</span></tt> stays with us as it is required to disarm dangling pointers.</li>
+</ul>
+
+<h2 id="immutability">Immutability</h2><p>With ownership becoming part of the type system we can easily envision a rule like &quot;only the owner should be allowed to mutate the object&quot;. Note that this rule cannot be universal, for example in <tt class="docutils literal"><span class="pre">proc delete[T](list: var List[T]; elem: Node[T])</span></tt> we need to be able to mutate <tt class="docutils literal"><span class="pre">elem</span></tt>'s fields and yet we don't own <tt class="docutils literal"><span class="pre">elem</span></tt>, the list does.</p>
+<p>So here is an idea: An <tt class="docutils literal"><span class="pre">immutable</span></tt> pragma that can be attached to the <tt class="docutils literal"><span class="pre">object</span></tt> type <tt class="docutils literal"><span class="pre">T</span></tt> and then assigments like <tt class="docutils literal"><span class="pre">r.field = value</span></tt> are forbidden for every <tt class="docutils literal"><span class="pre">r</span></tt> of type <tt class="docutils literal"><span class="pre">ref T</span></tt>, but they are allowed for <tt class="docutils literal"><span class="pre">r</span></tt> of type <tt class="docutils literal"><span class="pre">owned ref T</span></tt>:</p>
+<pre class="listing"><span class="Keyword">type</span>
+  <span class="Identifier">Node</span> <span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">immutable</span><span class="Operator">.</span><span class="Punctuation">}</span> <span class="Operator">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+    <span class="Identifier">le</span><span class="Punctuation">,</span> <span class="Identifier">ri</span><span class="Punctuation">:</span> <span class="Identifier">Node</span>
+    <span class="Identifier">data</span><span class="Punctuation">:</span> <span class="Identifier">string</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">select</span><span class="Punctuation">(</span><span class="Identifier">a</span><span class="Punctuation">,</span> <span class="Identifier">b</span><span class="Punctuation">:</span> <span class="Identifier">Node</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">Node</span> <span class="Operator">=</span>
+  <span class="Identifier">result</span> <span class="Operator">=</span> <span class="Keyword">if</span> <span class="Identifier">oracle</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">a</span> <span class="Keyword">else</span><span class="Punctuation">:</span> <span class="Identifier">b</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">construct</span><span class="Punctuation">(</span><span class="Identifier">a</span><span class="Punctuation">,</span> <span class="Identifier">b</span><span class="Punctuation">:</span> <span class="Identifier">Node</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">owned</span> <span class="Identifier">Node</span> <span class="Operator">=</span>
+  <span class="Identifier">result</span> <span class="Operator">=</span> <span class="Identifier">Node</span><span class="Punctuation">(</span><span class="Identifier">data</span><span class="Punctuation">:</span> <span class="StringLit">&quot;new&quot;</span><span class="Punctuation">,</span> <span class="Identifier">le</span><span class="Punctuation">:</span> <span class="Identifier">a</span><span class="Punctuation">,</span> <span class="Identifier">ri</span><span class="Punctuation">:</span> <span class="Identifier">b</span><span class="Punctuation">)</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">harmless</span><span class="Punctuation">(</span><span class="Identifier">a</span><span class="Punctuation">,</span> <span class="Identifier">b</span><span class="Punctuation">:</span> <span class="Identifier">Node</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Keyword">var</span> <span class="Identifier">x</span> <span class="Operator">=</span> <span class="Identifier">construct</span><span class="Punctuation">(</span><span class="Identifier">a</span><span class="Punctuation">,</span> <span class="Identifier">b</span><span class="Punctuation">)</span>
+  <span class="Comment"># valid: x is an owned ref:</span>
+  <span class="Identifier">x</span><span class="Operator">.</span><span class="Identifier">data</span> <span class="Operator">=</span> <span class="StringLit">&quot;mutated&quot;</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">harmful</span><span class="Punctuation">(</span><span class="Identifier">a</span><span class="Punctuation">,</span> <span class="Identifier">b</span><span class="Punctuation">:</span> <span class="Identifier">Node</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Keyword">var</span> <span class="Identifier">x</span> <span class="Operator">=</span> <span class="Identifier">select</span><span class="Punctuation">(</span><span class="Identifier">a</span><span class="Punctuation">,</span> <span class="Identifier">b</span><span class="Punctuation">)</span>
+  <span class="Comment"># invalid: x is not an owned ref:</span>
+  <span class="Identifier">x</span><span class="Operator">.</span><span class="Identifier">data</span> <span class="Operator">=</span> <span class="StringLit">&quot;mutated&quot;</span></pre><p>However, since this pragma will not break any code, it can be added later, after we have added the notion of owned pointers to Nim. </p>
+
+
+
+
+<script>window.markdeepOptions = {mode: 'html'};</script>
+<script src="markdeep/markdeep.min.js"></script>
+</div>
+
+<small>Generated: 2020-08-30 07:16:51 UTC</small>
+</div>
+</body>
+</html>

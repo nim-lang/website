@@ -1,0 +1,209 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+
+<title>The unreasonable effectiveness of S-Expressions</title>
+<link rel="stylesheet" href="style/blog.css?dummy=here3">
+
+<meta property="og:title" content="The unreasonable effectiveness of S-Expressions" />
+<meta property="og:site_name" content="Nim Programming Language Personal Blog" />
+<meta property="og:type" content="website" />
+
+</head>
+<body>
+<div class="document" id="container">
+
+<header>
+    <h1 class="title">Araq's Musings</h1>
+</header>
+
+
+<div id="main" role="main">
+  
+<h1 id="the-unreasonable-effectiveness-of-sminusexpressions">The unreasonable effectiveness of S-Expressions</h1><p><em>2026-02-28</em></p>
+<p>It is well known that unique pointers are sufficient to model trees. A unique pointer is also often called a &quot;linear&quot; pointer, in theory, one can embed the data that it points to directly into your parent object:</p>
+<diagram>
+
+Tree with unique pointers:          Embedded/flattened representation:
+        
+        ┌─────┐                      ┌───────────────────────┐
+        │  A  │                      │  A                    │
+        │  1  │                      │  1                    │
+        └─┬─┬─┘                      │  left: [B]            │
+          │ │                        │    ┌──────────────┐   │
+      ┌───┘ └───┐                    │    │ B            │   │
+      │         │                    │    │ 2            │   │
+    ┌─┴─┐     ┌─┴─┐                  │    │ left: [D]    │   │
+    │ B │     │ C │                  │    │   ┌──────┐   │   │
+    │ 2 │     │ 3 │                  │    │   │ D    │   │   │
+    └─┬─┘     └───┘                  │    │   │ 4    │   │   │
+      │                              │    │   └──────┘   │   │
+  ┌───┴───┐                          │    │ right: [E]   │   │
+  │       │                          │    │   ┌──────┐   │   │
+┌─┴─┐   ┌─┴─┐                        │    │   │ E    │   │   │
+│ D │   │ E │                        │    │   │ 5    │   │   │
+│ 4 │   │ 5 │                        │    │   └──────┘   │   │
+└───┘   └───┘                        │    └──────────────┘   │
+                                     │  right: [C]           │
+                                     │    ┌──────────────┐   │
+                                     │    │ C            │   │
+                                     │    │ 3            │   │
+                                     │    │ left: null   │   │
+                                     │    │ right: null  │   │
+                                     │    └──────────────┘   │
+                                     └───────────────────────┘
+
+Unique pointers ────────────────> Embedded in parent
+(one owner)                       (linear structure)
+
+</diagram><p>The key insight: because each unique pointer has exactly one owner, we can &quot;unroll&quot; the tree and store child nodes directly within their parent's memory layout, eliminating indirection.</p>
+<p>Since the tree can be stored in a flat array, we can make the array's elements of flexible size. This can be achieved in two ways: either by length information (storing how many bytes each element occupies) or by sentinel values (using a special marker to indicate where each element ends).</p>
+<p>If we restrict ourselves to text, the sentinel value can be <tt class="docutils literal"><span class="pre">)</span></tt> and the tree header can become <tt class="docutils literal"><span class="pre">(</span></tt>. We arrived at S-expressions! The parentheses naturally encode the tree structure: <tt class="docutils literal"><span class="pre">(</span></tt> marks the start of a node (which may contain child nodes), and <tt class="docutils literal"><span class="pre">)</span></tt> marks its end. This elegant encoding allows trees to be represented as simple text strings while preserving the hierarchical structure through the nesting of parentheses.</p>
+<diagram>
+
+Tree structure:                    S-expression representation:
+        
+        ┌─────┐                    (A (B (D) (E)) (C))
+        │  A  │
+        └─┬─┬─┘
+      ┌───┘ └───┐
+      │         │
+    ┌─┴─┐     ┌─┴─┐
+    │ B │     │ C │
+    └─┬─┘     └───┘
+      │
+  ┌───┴───┐
+  │       │
+┌─┴─┐   ┌─┴─┐
+│ D │   │ E │
+└───┘   └───┘
+
+Each `(` marks the start of a node
+Each `)` marks the end of a node
+The nesting encodes the tree hierarchy
+
+</diagram>
+<h1 id="tags-and-two-namespaces">Tags and Two Namespaces</h1><p>Traditional S-expressions, as used in Lisp, have a fundamental limitation: the first element in a list is implicitly treated as a function call. For example, <tt class="docutils literal"><span class="pre">(f x y)</span></tt> means &quot;call function <tt class="docutils literal"><span class="pre">f</span></tt> with arguments <tt class="docutils literal"><span class="pre">x</span></tt> and <tt class="docutils literal"><span class="pre">y</span></tt>&quot;. This creates a tension between the syntax (which is just a tree) and the semantics (which assigns special meaning to the first position).</p>
+<p>The <a class="reference external" href="https://github.com/nim-lang/nifspec">NIF</a> format (Nim Intermediate Format) extends S-expressions with an explicit <strong>tag</strong> (also called &quot;node kind&quot;) that specifies what kind of node we're dealing with. Instead of <tt class="docutils literal"><span class="pre">(f x y)</span></tt>, NIF uses <tt class="docutils literal"><span class="pre">(call f x y)</span></tt> where <tt class="docutils literal"><span class="pre">call</span></tt> is the tag that indicates this is a function call node.</p>
+<p>More importantly, NIF uses <strong>two separate namespaces</strong>:</p>
+<ol class="simple"><li><strong>Tag namespace</strong>: Used for node kinds like <tt class="docutils literal"><span class="pre">call</span></tt>, <tt class="docutils literal"><span class="pre">proc</span></tt>, <tt class="docutils literal"><span class="pre">type</span></tt>, <tt class="docutils literal"><span class="pre">if</span></tt>, etc. These specify the <em>structure</em> of the AST.</li>
+<li><strong>Identifier namespace</strong>: Used for source-level identifiers like variable names, function names, etc. These represent the <em>content</em> of the program.</li>
+</ol>
+<p>This separation is crucial for extensibility. In traditional languages with fixed keywords, adding a new construct requires reserving a keyword, which can break existing code that uses that word as an identifier (for example, introducing <tt class="docutils literal"><span class="pre">match</span></tt> can invalidate <tt class="docutils literal"><span class="pre">let match = 3</span></tt>). In NIF, new tags can be introduced without any risk of collision because tags and identifiers live in completely separate namespaces.</p>
+<p>This design also elegantly resolves the old <strong>Lisp 1 vs Lisp 2</strong> debate:</p>
+<ul class="simple"><li><strong>Lisp 1</strong> (e.g., Scheme): Functions and variables share the same namespace. You cannot have both a function and a variable named <tt class="docutils literal"><span class="pre">foo</span></tt>.</li>
+<li><strong>Lisp 2</strong> (e.g., Common Lisp): Functions and variables have separate namespaces. You can have <tt class="docutils literal"><span class="pre">(defun foo ...)</span></tt> and <tt class="docutils literal"><span class="pre">(defvar foo ...)</span></tt> without conflict.</li>
+<li><strong>NIF's approach</strong>: Tags and identifiers are in separate namespaces, which is even more general. You can have a tag named <tt class="docutils literal"><span class="pre">foo</span></tt>, an identifier named <tt class="docutils literal"><span class="pre">foo</span></tt>, and they never conflict because they're used in different contexts. The tag appears as the first element in a compound node to specify structure, while identifiers appear as children to represent program content.</li>
+</ul>
+<p>For example, in NIF you could have:</p>
+<p><pre class="listing">(proc :foo.0 (params (param x i32)) (call foo x))</pre></p>
+<p>Here, <tt class="docutils literal"><span class="pre">proc</span></tt> is a tag (node kind), <tt class="docutils literal"><span class="pre">foo.0</span></tt> is an identifier (symbol), and <tt class="docutils literal"><span class="pre">call</span></tt> is another tag. The identifier <tt class="docutils literal"><span class="pre">foo</span></tt> can be used freely without any concern that it might conflict with the tag <tt class="docutils literal"><span class="pre">proc</span></tt> or <tt class="docutils literal"><span class="pre">call</span></tt>, because they occupy different namespaces.</p>
+<p>This two-namespace design makes NIF highly extensible: new language constructs can be added simply by introducing new tags, without worrying about keyword conflicts or breaking existing code.</p>
+<p>NIF includes a subtle syntactic innovation that makes parsing remarkably simple: the <tt class="docutils literal"><span class="pre">(</span></tt> and <tt class="docutils literal"><span class="pre">)</span></tt> separators <strong>cannot occur literally</strong> in comments, string literals, or names — they must be escaped using hex escapes like <tt class="docutils literal"><span class="pre">\28</span></tt> for <tt class="docutils literal"><span class="pre">(</span></tt> and <tt class="docutils literal"><span class="pre">\29</span></tt> for <tt class="docutils literal"><span class="pre">)</span></tt>. Moreover, the escape sequences themselves use <tt class="docutils literal"><span class="pre">\</span></tt> followed by two hex digits (e.g., <tt class="docutils literal"><span class="pre">\5C</span></tt> for backslash), so they never contain <tt class="docutils literal"><span class="pre">(</span></tt> or <tt class="docutils literal"><span class="pre">)</span></tt> either. This means you can <strong>detect the tree structure reliably without a full lexer</strong> — just scan for <tt class="docutils literal"><span class="pre">(</span></tt> and <tt class="docutils literal"><span class="pre">)</span></tt> to find matching parentheses, knowing that any <tt class="docutils literal"><span class="pre">(</span></tt> or <tt class="docutils literal"><span class="pre">)</span></tt> you encounter outside of an escape sequence is a structural delimiter, not part of the content.</p>
+<p>To see the value of this, consider the fact that the &quot;count character '('&quot; feature of your editor gives a reliable number of nodes in the tree!</p>
+
+<h1 id="tag-namespaces-and-semantics">Tag Namespaces and Semantics</h1><p>While the separation of tags and identifiers solves the collision problem, there's still the question of <em>semantics</em>: what does a tag like <tt class="docutils literal"><span class="pre">div</span></tt> or <tt class="docutils literal"><span class="pre">proc</span></tt> actually mean? Different systems might use the same tag name for different purposes, or the same concept might be represented by different tags in different systems.</p>
+<p>NIF addresses this through the <tt class="docutils literal"><span class="pre">.lang</span></tt> tag, which specifies which tag system (and thus which semantics) should be used to interpret the tags within its scope. The <tt class="docutils literal"><span class="pre">.lang</span></tt> tag effectively gives a system of tags both a namespace and concrete semantics. Crucially, <tt class="docutils literal"><span class="pre">.lang</span></tt> is itself a tag (in parentheses), which enables <strong>nesting different languages within a single document</strong>.</p>
+<p>In the context of compilers, this is very useful for inline assembler or Nim's <tt class="docutils literal"><span class="pre">emit</span></tt> pragma which allows you to embed C/C++ or JavaScript code directly in your Nim code.</p>
+<p>With the same mechanism NIF elegantly subsumes HTML, CSS, JavaScript, and XML.</p>
+<p>For example:</p>
+<p><pre class="listing">(.lang html
+  (div (p &quot;Hello World&quot;))
+)</pre></p>
+<p>Here, <tt class="docutils literal"><span class="pre">(.lang html ...)</span></tt> tells the parser that tags like <tt class="docutils literal"><span class="pre">div</span></tt> and <tt class="docutils literal"><span class="pre">p</span></tt> within this scope should be interpreted according to HTML semantics. The exact semantics are defined by the tools that consume the tags, so a language is a contract, not a magic keyword. The same file could switch to a different language:</p>
+<p><pre class="listing">(.lang nim
+  (proc :foo.0 (params (param x i32)) (ret x))
+)</pre></p>
+<p>Now <tt class="docutils literal"><span class="pre">proc</span></tt>, <tt class="docutils literal"><span class="pre">params</span></tt>, and <tt class="docutils literal"><span class="pre">ret</span></tt> are interpreted according to Nim's AST semantics.</p>
+<p>The real power emerges when you nest languages:</p>
+<p><pre class="listing">(.lang html
+  (div
+    (.lang css
+      (rule &quot;.style&quot; (prop &quot;color&quot; &quot;blue&quot;))
+    )
+    (p &quot;Text&quot;)
+    (.lang js
+      (call console.log &quot;Hello&quot;)
+    )
+  )
+)</pre></p>
+<p>All of these can coexist in the same document, with language contexts nested as needed. A single NIF parser can handle multiple languages by switching tag semantics based on the enclosing <tt class="docutils literal"><span class="pre">.lang</span></tt> tag. This makes NIF a universal tree representation format that can encode any structured data or program representation, with the ability to mix and nest different semantic systems within a single file.</p>
+
+<h1 id="symbols-indexes-and-the-module-system">Symbols, Indexes and the Module System</h1><p>While tags provide structure, <strong>symbols</strong> (names with dots like <tt class="docutils literal"><span class="pre">foo.2.mymodule</span></tt>) provide identity and enable cross-module references. NIF's symbol naming scheme introduces a natural module system that transforms the format into something more powerful than a simple text file.</p>
+<p>Symbols in NIF come in two forms: <strong>local symbols</strong> and <strong>global symbols</strong>.</p>
+<p><strong>Local symbols</strong> follow the format <tt class="docutils literal"><span class="pre">&lt;name&gt;.&lt;disamb&gt;</span></tt> where:</p>
+<ul class="simple"><li><tt class="docutils literal"><span class="pre">name</span></tt> is the original identifier</li>
+<li><tt class="docutils literal"><span class="pre">disamb</span></tt> is a disambiguation number (e.g., <tt class="docutils literal"><span class="pre">0</span></tt> for the first symbol named <tt class="docutils literal"><span class="pre">foo</span></tt>)</li>
+</ul>
+<p>For example, <tt class="docutils literal"><span class="pre">foo.0</span></tt> refers to the first symbol originally named <tt class="docutils literal"><span class="pre">foo</span></tt> in the current module. Local symbols are scoped to their module and are not part of the optional index structure.</p>
+<p><strong>Global symbols</strong> follow the format <tt class="docutils literal"><span class="pre">&lt;name&gt;.&lt;disamb&gt;.&lt;module&gt;</span></tt> or <tt class="docutils literal"><span class="pre">&lt;name&gt;.&lt;disamb&gt;.&lt;key&gt;.&lt;module&gt;</span></tt> where:</p>
+<ul class="simple"><li><tt class="docutils literal"><span class="pre">name</span></tt> is the original identifier</li>
+<li><tt class="docutils literal"><span class="pre">disamb</span></tt> is a disambiguation number (e.g., <tt class="docutils literal"><span class="pre">2</span></tt> for the second symbol named <tt class="docutils literal"><span class="pre">foo</span></tt>)</li>
+<li><tt class="docutils literal"><span class="pre">key</span></tt> (optional) is a generic key, usually the result from a generic instantiation</li>
+<li><tt class="docutils literal"><span class="pre">module</span></tt> is the module suffix (derived from the filename)</li>
+</ul>
+<p>For example, the second procedure named <tt class="docutils literal"><span class="pre">foo</span></tt> in module <tt class="docutils literal"><span class="pre">mymodule</span></tt> becomes <tt class="docutils literal"><span class="pre">foo.2.mymodule</span></tt>. A generic instantiation might produce <tt class="docutils literal"><span class="pre">foo.0.i32.mymodule</span></tt> where <tt class="docutils literal"><span class="pre">i32</span></tt> is the generic key. Global symbols can be shortened with a trailing dot: <tt class="docutils literal"><span class="pre">foo.2.</span></tt> expands to <tt class="docutils literal"><span class="pre">foo.2.mymodule</span></tt> when the current file is <tt class="docutils literal"><span class="pre">mymodule.nif</span></tt>.</p>
+<p>The <strong>generic key</strong> serves an important purpose beyond just identifying generic instantiations: it enables <strong>deduplication</strong>. Symbols with the same name, disambiguation number, and generic key represent the same entity, even if they appear in different modules. This is particularly valuable in a sharded database context, where the generic key can indicate <strong>replicated data</strong> — the same generic instantiation might be stored in multiple shards, and the key allows the system to recognize and deduplicate these instances efficiently. This makes NIF's symbol system not just a naming scheme, but a deduplication mechanism that scales across a distributed, sharded architecture.</p>
+<p>This naming scheme enables NIF's <strong>index structure</strong>, which maps symbols to byte offsets within a file. The index is stored at the end of the file and uses diff-based encoding to keep it compact. The index uses semantic tags <tt class="docutils literal"><span class="pre">x</span></tt> (for &quot;eXported&quot;) and <tt class="docutils literal"><span class="pre">h</span></tt> (for &quot;Hidden&quot;) to indicate symbol visibility:</p>
+<p><pre class="listing">(.nif26)
+(.indexat +1234)
+(stmts
+  (proc :foo.0.mymodule ...)
+  (var :bar.0.mymodule ...)
+)
+(.index
+  (x foo.0.mymodule +12)
+  (x bar.0.mymodule +23)
+)</pre></p>
+<p>The <tt class="docutils literal"><span class="pre">.indexat</span></tt> directive specifies the byte offset where the index begins. The index entries use diff-based offsets: the first entry is relative to the start of the file, and subsequent entries are relative to the previous entry's absolute position. For example, <tt class="docutils literal"><span class="pre">foo.0.mymodule</span></tt> is at offset <tt class="docutils literal"><span class="pre">12</span></tt>, and <tt class="docutils literal"><span class="pre">bar.0.mymodule</span></tt> is at offset <tt class="docutils literal"><span class="pre">12 + 23 == 35</span></tt>. This makes the index compact while still enabling <strong>random access</strong>: a tool can jump directly to the definition of <tt class="docutils literal"><span class="pre">foo.0.mymodule</span></tt> without parsing the entire file.</p>
+<p>Only symbols with at least two dots (global symbols) appear in the index, as these are the top-level entries that are interesting to jump to from outside the current module.</p>
+<p>The combination of:</p>
+<ol class="simple"><li><strong>Module-based symbol naming</strong> (each file is a module with its own namespace)</li>
+<li><strong>Index structure</strong> (enabling random access to symbol definitions)</li>
+<li><strong>Text-based format</strong> (human-readable and diff-friendly)</li>
+<li><strong>Binary-like efficiency</strong> (via the index for fast lookups)</li>
+</ol>
+<p>transforms NIF from a simple text format into a <strong>text-binary-hybrid sharded database</strong>. Each <tt class="docutils literal"><span class="pre">.nif</span></tt> file is a shard (module) in this database. Tools can:</p>
+<ul class="simple"><li>Quickly locate symbols across modules using the index</li>
+<li>Parse only the modules they need (lazy loading)</li>
+<li>Update individual modules without affecting others</li>
+<li>Maintain human-readable source while enabling efficient tooling</li>
+</ul>
+<p>The module system provides natural boundaries for sharding, while the index structure enables efficient cross-module navigation and lookup.</p>
+
+<h1 id="line-information">Line Information</h1><p>One of the most practical features of NIF is how it handles source location information. Every node can be annotated with its original source position (file, line, column) by prefixing it with line information. This is done inline, directly in the syntax, with three simple forms:</p>
+<ol class="simple"><li><tt class="docutils literal"><span class="pre">&lt;column-diff&gt;</span></tt> - Column offset relative to the parent node</li>
+<li><tt class="docutils literal"><span class="pre">&lt;column-diff, line-diff&gt;</span></tt> - Both column and line offset relative to the parent</li>
+<li><tt class="docutils literal"><span class="pre">&lt;column, line, filename&gt;</span></tt> - Absolute position (only for the root node)</li>
+</ol>
+<p>For example:</p>
+<p><pre class="listing">42,10,file.nim(stmts
+  8(proc :foo.0
+    2,1(params
+      4(param x i32)
+    )
+  )
+)</pre></p>
+<p>Here, the root node is at column 42, line 10 in <tt class="docutils literal"><span class="pre">file.nim</span></tt>. The <tt class="docutils literal"><span class="pre">proc</span></tt> node is 8 columns to the right of its parent. The <tt class="docutils literal"><span class="pre">params</span></tt> node is 2 columns right and 1 line down. Negative offsets use <tt class="docutils literal"><span class="pre">~</span></tt> instead of <tt class="docutils literal"><span class="pre">-</span></tt> (useful for infix operators where the left operand precedes the operator).</p>
+<p>This simplicity makes NIF ideal for tools like debuggers, profilers, and error reporting systems that need to map back to original source locations. The information is always there, always accessible, and always in a human-readable format.</p>
+<p>The value of provenance (source location information) extends far beyond programming languages. <strong>HTTP</strong> would be better with it: knowing which line in a configuration file generated a particular header would make debugging web server issues much easier. <strong>HTML</strong> would benefit: being able to trace a rendered element back to its template source location would simplify development and debugging. <strong>Configuration files</strong>, <strong>data formats</strong>, <strong>protocol messages</strong> — any structured data format would be more debuggable and traceable if it carried provenance information.</p>
+<p>NIF's inline approach makes this practical. Unlike source maps, which are a complex add-on system, NIF's line information is just part of the format itself. Any tool that processes NIF automatically gets provenance for free, making it trivial to add source location tracking to any system that uses NIF as its representation format. This universal applicability is another example of how NIF's simple, integrated design provides powerful capabilities that would be difficult or impossible to retrofit into existing formats.</p>
+
+<h1 id="nimony">Nimony</h1><p>This technology — the combination of S-expressions, two namespaces, tag systems with <tt class="docutils literal"><span class="pre">.lang</span></tt>, symbol indexing, and inline provenance — is the foundation upon which the new <a class="reference external" href="https://github.com/nim-lang/nimony">Nimony</a> compiler is built. Nimony leverages NIF's elegant design to provide a modern, extensible compiler infrastructure that benefits from all these advantages: human-readable intermediate representations, efficient cross-module navigation, universal source location tracking, and the ability to mix different semantic systems within a single compilation pipeline.</p>
+<p>If you want to support us, please contribute to <a class="reference external" href="https://opencollective.com/nim">https://opencollective.com/nim</a>!</p>
+<p><strong>Stay tuned for a follow-up blog post about how NIF is implemented in Nim.</strong> </p>
+
+
+
+
+<script>window.markdeepOptions = {mode: 'html'};</script>
+<script src="markdeep/markdeep.min.js"></script>
+</div>
+
+<small>Generated: 2026-02-28 16:02:32 UTC</small>
+</div>
+</body>
+</html>

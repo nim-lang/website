@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+
+<title>Perl and Nim</title>
+<link rel="stylesheet" href="style/blog.css?dummy=here3">
+
+<meta property="og:title" content="Perl and Nim" />
+<meta property="og:site_name" content="Nim Programming Language Personal Blog" />
+<meta property="og:type" content="website" />
+
+</head>
+<body>
+<div class="document" id="container">
+
+<header>
+    <h1 class="title">Araq's Musings</h1>
+</header>
+
+
+<div id="main" role="main">
+  
+<h1 id="perl-and-nim">Perl and Nim</h1><p><strong>Warning: The information presented here is severely outdated.</strong></p>
+<p><em>2016-10-02</em></p>
+<p><strong>Disclaimer</strong>: If you like to skim over things, don't miss the end!</p>
+<p>Last month I tried to reimplement Perl in Nim and to see how well Nim's macro system holds up for unusual domain specific language requests. Personally I do not like Perl at all, but for a language designer it does &quot;interesting&quot; things. The feature I was mostly interested in is Perl's <tt class="docutils literal"><span class="pre">$_</span></tt> magical context variable. So let's see how it works (from <a class="reference external" href="http://perldoc.perl.org/perlvar.html">http://perldoc.perl.org/perlvar.html</a>):</p>
+<div class="manual"><tt class="docutils literal"><span class="pre">$_</span></tt><blockquote><p>The default input and pattern-searching space. The following pairs are equivalent:<pre>while (&lt;&gt;) {...}    # equivalent only in while!
+while (defined($_ = &lt;&gt;)) {...}
+
+/^Subject:/
+$_ =~ /^Subject:/
+
+tr/a-z/A-Z/
+$_ =~ tr/a-z/A-Z/
+
+chomp
+chomp($_)</pre>
+</p></blockquote>
+</div><p>There are other places where <tt class="docutils literal"><span class="pre">$_</span></tt> is implicitly assumed in Perl, but the above paragraph captures what I'm interested in.</p>
+<p>Here is a Perl script that computes the average of each column in a table of data. Only lines that look like they contain a list of numbers are dealt with:</p>
+<table class="line-nums-table"><tbody><tr><td class="blob-line-nums"><pre class="line-nums">1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+16
+</pre></td><td><pre class="listing"><span class="Preprocessor">#</span><span class="Operator">!/</span><span class="Identifier">usr</span><span class="Operator">/</span><span class="Identifier">local</span><span class="Operator">/</span><span class="Identifier">bin</span><span class="Operator">/</span><span class="Identifier">perl</span>
+
+<span class="Operator">$</span><span class="Identifier">count</span> <span class="Operator">=</span> <span class="DecNumber">0</span><span class="Punctuation">;</span>
+<span class="Keyword">while</span> <span class="Punctuation">(</span><span class="Operator">&lt;</span><span class="Identifier">stdin</span><span class="Operator">&gt;</span><span class="Punctuation">)</span> <span class="Punctuation">{</span>
+  <span class="Keyword">if</span><span class="Punctuation">(</span><span class="Operator">/</span><span class="Punctuation">(</span><span class="Operator">\</span><span class="Identifier">d</span><span class="Operator">+\</span><span class="Identifier">s</span><span class="Operator">*</span><span class="Punctuation">)</span><span class="Operator">+/</span><span class="Punctuation">)</span> <span class="Punctuation">{</span>
+    <span class="Operator">@</span><span class="Identifier">w</span> <span class="Operator">=</span> <span class="Identifier">split</span><span class="Punctuation">;</span>
+    <span class="Operator">$</span><span class="Identifier">count</span><span class="Operator">++</span><span class="Punctuation">;</span>
+    <span class="Keyword">for</span> <span class="Punctuation">(</span><span class="Operator">$</span><span class="Identifier">i</span><span class="Operator">=</span><span class="DecNumber">0</span><span class="Punctuation">;</span> <span class="Operator">$</span><span class="Identifier">i</span><span class="Operator">&lt;=$</span><span class="Preprocessor">#w</span><span class="Punctuation">;</span> <span class="Operator">$</span><span class="Identifier">i</span><span class="Operator">++</span><span class="Punctuation">)</span> <span class="Punctuation">{</span>
+      <span class="Operator">$</span><span class="Identifier">s</span><span class="Punctuation">[</span><span class="Operator">$</span><span class="Identifier">i</span><span class="Punctuation">]</span> <span class="Operator">+=</span> <span class="Operator">$</span><span class="Identifier">w</span><span class="Punctuation">[</span><span class="Operator">$</span><span class="Identifier">i</span><span class="Punctuation">]</span><span class="Punctuation">;</span>
+    <span class="Punctuation">}</span>
+  <span class="Punctuation">}</span>
+<span class="Punctuation">}</span>
+<span class="Keyword">for</span> <span class="Punctuation">(</span><span class="Operator">$</span><span class="Identifier">i</span><span class="Operator">=</span><span class="DecNumber">0</span><span class="Punctuation">;</span> <span class="Operator">$</span><span class="Identifier">i</span><span class="Operator">&lt;=$</span><span class="Preprocessor">#w</span><span class="Punctuation">;</span> <span class="Operator">$</span><span class="Identifier">i</span><span class="Operator">++</span><span class="Punctuation">)</span> <span class="Punctuation">{</span>
+  <span class="Identifier">print</span> <span class="Operator">$</span><span class="Identifier">s</span><span class="Punctuation">[</span><span class="Operator">$</span><span class="Identifier">i</span><span class="Punctuation">]</span><span class="Operator">/$</span><span class="Identifier">count</span><span class="Punctuation">,</span> <span class="StringLit">&quot;</span><span class="EscapeSequence">\t</span><span class="StringLit">&quot;</span><span class="Punctuation">;</span>
+<span class="Punctuation">}</span>
+<span class="Identifier">print</span> <span class="StringLit">&quot;</span><span class="EscapeSequence">\n</span><span class="StringLit">&quot;</span><span class="Punctuation">;</span></pre></td></tr></tbody></table><p>Lines 4-6 make use of this magical hidden <tt class="docutils literal"><span class="pre">$_</span></tt> variable, so it really means:</p>
+<pre class="listing"><span class="Keyword">while</span> <span class="Punctuation">(</span><span class="Identifier">defined</span><span class="Punctuation">(</span><span class="Operator">$</span><span class="Identifier">_</span> <span class="Operator">=</span> <span class="Operator">&lt;&gt;</span><span class="Punctuation">)</span><span class="Punctuation">)</span> <span class="Punctuation">{</span>
+  <span class="Keyword">if</span><span class="Punctuation">(</span><span class="Operator">$</span><span class="Identifier">_</span> <span class="Operator">~=</span> <span class="Operator">/</span><span class="Punctuation">(</span><span class="Operator">\</span><span class="Identifier">d</span><span class="Operator">+\</span><span class="Identifier">s</span><span class="Operator">*</span><span class="Punctuation">)</span><span class="Operator">+/</span><span class="Punctuation">)</span> <span class="Punctuation">{</span>
+    <span class="Operator">@</span><span class="Identifier">w</span> <span class="Operator">=</span> <span class="Identifier">split</span><span class="Punctuation">(</span><span class="Operator">$</span><span class="Identifier">_</span><span class="Punctuation">)</span><span class="Punctuation">;</span>
+    <span class="Punctuation">.</span><span class="Punctuation">.</span><span class="Punctuation">.</span>
+  <span class="Punctuation">}</span>
+<span class="Punctuation">}</span></pre><p>Let's rewrite this script as a Nim program that approaches the terseness and somehow models Perl's <tt class="docutils literal"><span class="pre">$_</span></tt>.</p>
+<p>The first solution that crossed my mind is to create a <tt class="docutils literal"><span class="pre">perlish</span></tt> macro. <tt class="docutils literal"><span class="pre">perlish</span></tt> takes a proc written in some Perl inspired Nim style and rewrites the proc to full Nim:</p>
+<pre class="listing"><span class="Keyword">macro</span> <span class="Identifier">perlish</span><span class="Punctuation">(</span><span class="Identifier">x</span><span class="Punctuation">:</span> <span class="Identifier">untyped</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">untyped</span> <span class="Operator">=</span>
+  <span class="Comment"># implementation left as an exercise for the reader</span>
+  <span class="Operator">...</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">ensureLen</span><span class="Punctuation">[</span><span class="Identifier">T</span><span class="Punctuation">]</span><span class="Punctuation">(</span><span class="Identifier">s</span><span class="Punctuation">:</span> <span class="Keyword">var</span> <span class="Identifier">seq</span><span class="Punctuation">[</span><span class="Identifier">T</span><span class="Punctuation">]</span><span class="Punctuation">;</span> <span class="Identifier">len</span><span class="Punctuation">:</span> <span class="Identifier">int</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Comment">## helper to mimic Perl's array accesses.</span>
+  <span class="Keyword">if</span> <span class="Identifier">len</span> <span class="Operator">&gt;</span> <span class="Identifier">s</span><span class="Operator">.</span><span class="Identifier">len</span><span class="Punctuation">:</span> <span class="Identifier">setLen</span><span class="Punctuation">(</span><span class="Identifier">s</span><span class="Punctuation">,</span> <span class="Identifier">len</span><span class="Punctuation">)</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">p</span> <span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">perlish</span><span class="Operator">.</span><span class="Punctuation">}</span> <span class="Operator">=</span>
+  <span class="Keyword">var</span> <span class="Identifier">count</span> <span class="Operator">=</span> <span class="DecNumber">0</span>
+  <span class="Keyword">var</span> <span class="Identifier">s</span> <span class="Operator">=</span> <span class="Identifier">newSeq</span><span class="Punctuation">[</span><span class="Identifier">int</span><span class="Punctuation">]</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+  <span class="Keyword">while</span> <span class="Identifier">stdin</span><span class="Punctuation">:</span>
+    <span class="Keyword">if</span> <span class="RawData">re&quot;(\d+\s*)+&quot;</span><span class="Punctuation">:</span>
+      <span class="Keyword">let</span> <span class="Identifier">w</span> <span class="Operator">=</span> <span class="Identifier">split</span>
+      <span class="Identifier">inc</span> <span class="Identifier">count</span>
+      <span class="Keyword">for</span> <span class="Identifier">i</span> <span class="Keyword">in</span> <span class="FloatNumber">0.</span><span class="Operator">.</span><span class="Identifier">w</span><span class="Operator">.</span><span class="Identifier">high</span><span class="Punctuation">:</span>
+        <span class="Identifier">ensureLen</span> <span class="Identifier">s</span><span class="Punctuation">,</span> <span class="Identifier">i</span><span class="Operator">+</span><span class="DecNumber">1</span>
+        <span class="Identifier">s</span><span class="Punctuation">[</span><span class="Identifier">i</span><span class="Punctuation">]</span> <span class="Operator">+=</span> <span class="Identifier">parseInt</span><span class="Punctuation">(</span><span class="Identifier">w</span><span class="Punctuation">[</span><span class="Identifier">i</span><span class="Punctuation">]</span><span class="Punctuation">)</span>
+  <span class="Keyword">for</span> <span class="Identifier">x</span> <span class="Keyword">in</span> <span class="Identifier">s</span><span class="Punctuation">:</span>
+    <span class="Identifier">print</span> <span class="Identifier">x</span> <span class="Operator">/</span> <span class="Identifier">count</span><span class="Punctuation">,</span> <span class="StringLit">&quot;</span><span class="EscapeSequence">\t</span><span class="StringLit">&quot;</span>
+  <span class="Identifier">print</span> <span class="StringLit">&quot;</span><span class="EscapeSequence">\n</span><span class="StringLit">&quot;</span></pre><p>So for our example program this <tt class="docutils literal"><span class="pre">perlish</span></tt> macro would transform the <tt class="docutils literal"><span class="pre">while stdin</span></tt>,  <tt class="docutils literal"><span class="pre">if re&quot;x&quot;</span></tt>, <tt class="docutils literal"><span class="pre">split</span></tt> (without parenthesis), <tt class="docutils literal"><span class="pre">print</span></tt> snippets to something like:</p>
+<pre class="listing"><span class="Keyword">proc</span> <span class="Identifier">p</span> <span class="Operator">=</span>
+  <span class="Keyword">var</span> <span class="Identifier">count</span> <span class="Operator">=</span> <span class="DecNumber">0</span>
+  <span class="Keyword">var</span> <span class="Identifier">s</span> <span class="Operator">=</span> <span class="Identifier">newSeq</span><span class="Punctuation">[</span><span class="Identifier">int</span><span class="Punctuation">]</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+  <span class="Keyword">for</span> <span class="Identifier">it</span> <span class="Keyword">in</span> <span class="Identifier">lines</span><span class="Punctuation">(</span><span class="Identifier">stdin</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+    <span class="Keyword">if</span> <span class="Identifier">it</span> <span class="Operator">=~</span> <span class="RawData">re&quot;(\d+\s*)+&quot;</span><span class="Punctuation">:</span>
+      <span class="Keyword">let</span> <span class="Identifier">w</span> <span class="Operator">=</span> <span class="Identifier">splitWhitespace</span><span class="Punctuation">(</span><span class="Identifier">it</span><span class="Punctuation">)</span>
+      <span class="Identifier">inc</span> <span class="Identifier">count</span>
+      <span class="Keyword">for</span> <span class="Identifier">i</span> <span class="Keyword">in</span> <span class="FloatNumber">0.</span><span class="Operator">.</span><span class="Identifier">w</span><span class="Operator">.</span><span class="Identifier">high</span><span class="Punctuation">:</span>
+        <span class="Identifier">ensureLen</span> <span class="Identifier">s</span><span class="Punctuation">,</span> <span class="Identifier">i</span><span class="Operator">+</span><span class="DecNumber">1</span>
+        <span class="Identifier">s</span><span class="Punctuation">[</span><span class="Identifier">i</span><span class="Punctuation">]</span> <span class="Operator">+=</span> <span class="Identifier">parseInt</span><span class="Punctuation">(</span><span class="Identifier">w</span><span class="Punctuation">[</span><span class="Identifier">i</span><span class="Punctuation">]</span><span class="Punctuation">)</span>
+  <span class="Keyword">for</span> <span class="Identifier">x</span> <span class="Keyword">in</span> <span class="Identifier">s</span><span class="Punctuation">:</span>
+    <span class="Identifier">stdout</span><span class="Operator">.</span><span class="Identifier">write</span> <span class="Identifier">x</span> <span class="Operator">/</span> <span class="Identifier">count</span><span class="Punctuation">,</span> <span class="StringLit">&quot;</span><span class="EscapeSequence">\t</span><span class="StringLit">&quot;</span>
+  <span class="Identifier">stdout</span><span class="Operator">.</span><span class="Identifier">write</span> <span class="StringLit">&quot;</span><span class="EscapeSequence">\n</span><span class="StringLit">&quot;</span></pre><p>Alright, this would work, but it's a pointless hack really: You don't know which &quot;Perl inspired&quot; features are supported by <tt class="docutils literal"><span class="pre">perlish</span></tt>, nor does it save that much typing (Nim is concise out of the box!). And we haven't even written the <tt class="docutils literal"><span class="pre">perlish</span></tt> macro yet...</p>
+<p>Let's step back a bit: What does <tt class="docutils literal"><span class="pre">$_</span></tt> do? It is used in contexts if no explicit argument is given or if too few arguments are given. In other words calls like <tt class="docutils literal"><span class="pre">f()</span></tt> are rewritten to <tt class="docutils literal"><span class="pre">f(it)</span></tt> and calls with arguments <tt class="docutils literal"><span class="pre">f(args)</span></tt> are rewritten to <tt class="docutils literal"><span class="pre">f(it, args)</span></tt> <strong>if</strong> it cannot be interpreted otherwise. This smells like Nim's overloading feature. And indeed, it turns out, Nim does not only support the required overloading of procs like <tt class="docutils literal"><span class="pre">split</span></tt> and <tt class="docutils literal"><span class="pre">=~</span></tt>, it has exactly this rewrite rule builtin! It's tied to a <tt class="docutils literal"><span class="pre">this</span></tt> parameter though.</p>
+<p>As its name implies, Nim's <tt class="docutils literal"><span class="pre">this</span></tt> feature was inspired by OO languages but internally works quite differently because Nim strives to overcome classic OOP and to provide more power by not tying things to classes. The <a class="reference external" href="http://nim-lang.org/docs/manual.html#overloading-resolution-automatic-self-insertions">manual</a> has a nice explanation of how Nim's <tt class="docutils literal"><span class="pre">this</span></tt> feature works:</p>
+<div class="manual">Starting with version 0.14 of the language, Nim supports <tt class="docutils literal"><span class="pre">field</span></tt> as a shortcut for <tt class="docutils literal"><span class="pre">self.field</span></tt> comparable to the <tt class="docutils literal"><span class="pre">this</span></tt> keyword in Java or C++. This feature has to be explicitly enabled via a <tt class="docutils literal"><span class="pre">{.this: self.}</span></tt> statement pragma. This pragma is active for the rest of the module:<pre class="listing"><span class="Keyword">type</span>
+  <span class="Identifier">Parent</span> <span class="Operator">=</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <span class="Identifier">RootObj</span>
+    <span class="Identifier">parentField</span><span class="Punctuation">:</span> <span class="Identifier">int</span>
+  <span class="Identifier">Child</span> <span class="Operator">=</span> <span class="Keyword">object</span> <span class="Keyword">of</span> <span class="Identifier">Parent</span>
+    <span class="Identifier">childField</span><span class="Punctuation">:</span> <span class="Identifier">int</span>
+
+<span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">this</span><span class="Punctuation">:</span> <span class="Identifier">self</span><span class="Operator">.</span><span class="Punctuation">}</span>
+<span class="Keyword">proc</span> <span class="Identifier">sumFields</span><span class="Punctuation">(</span><span class="Identifier">self</span><span class="Punctuation">:</span> <span class="Identifier">Child</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">int</span> <span class="Operator">=</span>
+  <span class="Identifier">result</span> <span class="Operator">=</span> <span class="Identifier">parentField</span> <span class="Operator">+</span> <span class="Identifier">childField</span>
+  <span class="Comment"># is rewritten to:</span>
+  <span class="Comment"># result = self.parentField + self.childField</span></pre><p>Instead of <tt class="docutils literal"><span class="pre">self</span></tt> any other identifier can be used too, but <tt class="docutils literal"><span class="pre">{.this: self.}</span></tt> will become the default directive for the whole language eventually.</p>
+<p>In addition to fields, routine applications are also rewritten, but only if no other interpretation of the call is possible:</p>
+<pre class="listing"><span class="Keyword">proc</span> <span class="Identifier">test</span><span class="Punctuation">(</span><span class="Identifier">self</span><span class="Punctuation">:</span> <span class="Identifier">Child</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Identifier">echo</span> <span class="Identifier">childField</span><span class="Punctuation">,</span> <span class="StringLit">&quot; &quot;</span><span class="Punctuation">,</span> <span class="Identifier">sumFields</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+  <span class="Comment"># is rewritten to:</span>
+  <span class="Identifier">echo</span> <span class="Identifier">self</span><span class="Operator">.</span><span class="Identifier">childField</span><span class="Punctuation">,</span> <span class="StringLit">&quot; &quot;</span><span class="Punctuation">,</span> <span class="Identifier">sumFields</span><span class="Punctuation">(</span><span class="Identifier">self</span><span class="Punctuation">)</span>
+  <span class="Comment"># but NOT rewritten to:</span>
+  <span class="Identifier">echo</span> <span class="Identifier">self</span><span class="Punctuation">,</span> <span class="Identifier">self</span><span class="Operator">.</span><span class="Identifier">childField</span><span class="Punctuation">,</span> <span class="StringLit">&quot; &quot;</span><span class="Punctuation">,</span> <span class="Identifier">sumFields</span><span class="Punctuation">(</span><span class="Identifier">self</span><span class="Punctuation">)</span></pre></div><p>OK, this is useful and we can choose to name it <tt class="docutils literal"><span class="pre">it</span></tt> instead of <tt class="docutils literal"><span class="pre">self</span></tt>, but we still need to introduce an <tt class="docutils literal"><span class="pre">it</span></tt> parameter somehow. We wrap this in a template:</p>
+<pre class="listing"><span class="Keyword">template</span> <span class="Identifier">perlish</span><span class="Punctuation">(</span><span class="Identifier">body</span><span class="Punctuation">:</span> <span class="Identifier">untyped</span><span class="Punctuation">)</span> <span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">dirty</span><span class="Operator">.</span><span class="Punctuation">}</span> <span class="Operator">=</span>
+  <span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">this</span><span class="Punctuation">:</span> <span class="Identifier">it</span><span class="Operator">.</span><span class="Punctuation">}</span>
+  <span class="Keyword">block</span><span class="Punctuation">:</span>
+    <span class="Keyword">proc</span> <span class="Identifier">main</span><span class="Punctuation">(</span><span class="Identifier">it</span><span class="Punctuation">:</span> <span class="Keyword">var</span> <span class="Identifier">string</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+      <span class="Identifier">body</span>
+    
+    <span class="Keyword">var</span> <span class="Identifier">buffer</span> <span class="Operator">=</span> <span class="Identifier">newStringOfCap</span><span class="Punctuation">(</span><span class="DecNumber">80</span><span class="Punctuation">)</span>
+    <span class="Identifier">main</span> <span class="Identifier">buffer</span></pre><p>We need another helper to deal with the <tt class="docutils literal"><span class="pre">while stdin</span></tt> idiom, but instead of introducing <tt class="docutils literal"><span class="pre">while_stdin</span></tt>, we'll support <tt class="docutils literal"><span class="pre">while readLine()</span></tt> which is not much longer, but more readable:</p>
+<pre class="listing"><span class="Keyword">template</span> <span class="Identifier">readLine</span><span class="Punctuation">(</span><span class="Identifier">it</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">untyped</span> <span class="Operator">=</span> <span class="Identifier">stdin</span><span class="Operator">.</span><span class="Identifier">readLine</span><span class="Punctuation">(</span><span class="Identifier">it</span><span class="Punctuation">)</span></pre><p>And we need <tt class="docutils literal"><span class="pre">print</span></tt> since Nim only has <tt class="docutils literal"><span class="pre">echo</span></tt> which always produces a newline (bah!):</p>
+<pre class="listing"><span class="Keyword">proc</span> <span class="Identifier">print</span><span class="Punctuation">(</span><span class="Identifier">args</span><span class="Punctuation">:</span> <span class="Identifier">varargs</span><span class="Punctuation">[</span><span class="Identifier">string</span><span class="Punctuation">,</span> <span class="Punctuation">`</span><span class="Operator">$</span><span class="Punctuation">`</span><span class="Punctuation">]</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Keyword">for</span> <span class="Identifier">x</span> <span class="Keyword">in</span> <span class="Identifier">args</span><span class="Punctuation">:</span> <span class="Identifier">stdout</span><span class="Operator">.</span><span class="Identifier">write</span> <span class="Identifier">x</span></pre><p>Now let's see it in action:</p>
+<pre class="listing"><span class="Identifier">perlish</span><span class="Punctuation">:</span>
+  <span class="Keyword">var</span> <span class="Identifier">count</span> <span class="Operator">=</span> <span class="DecNumber">0</span>
+  <span class="Keyword">var</span> <span class="Identifier">s</span> <span class="Operator">=</span> <span class="Identifier">newSeq</span><span class="Punctuation">[</span><span class="Identifier">int</span><span class="Punctuation">]</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+  <span class="Keyword">while</span> <span class="Identifier">readLine</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+    <span class="Keyword">if</span> <span class="Operator">=~</span> <span class="RawData">re&quot;(\d+\s*)+&quot;</span><span class="Punctuation">:</span>
+      <span class="Keyword">let</span> <span class="Identifier">w</span> <span class="Operator">=</span> <span class="Identifier">splitWhitespace</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+      <span class="Identifier">inc</span> <span class="Identifier">count</span>
+      <span class="Keyword">for</span> <span class="Identifier">i</span> <span class="Keyword">in</span> <span class="FloatNumber">0.</span><span class="Operator">.</span><span class="Identifier">w</span><span class="Operator">.</span><span class="Identifier">high</span><span class="Punctuation">:</span>
+        <span class="Identifier">ensureLen</span> <span class="Identifier">s</span><span class="Punctuation">,</span> <span class="Identifier">i</span><span class="Operator">+</span><span class="DecNumber">1</span>
+        <span class="Identifier">s</span><span class="Punctuation">[</span><span class="Identifier">i</span><span class="Punctuation">]</span> <span class="Operator">+=</span> <span class="Identifier">parseInt</span><span class="Punctuation">(</span><span class="Identifier">w</span><span class="Punctuation">[</span><span class="Identifier">i</span><span class="Punctuation">]</span><span class="Punctuation">)</span>
+  <span class="Keyword">for</span> <span class="Identifier">x</span> <span class="Keyword">in</span> <span class="Identifier">s</span><span class="Punctuation">:</span>
+    <span class="Identifier">print</span> <span class="Identifier">x</span> <span class="Operator">/</span> <span class="Identifier">count</span><span class="Punctuation">,</span> <span class="StringLit">&quot;</span><span class="EscapeSequence">\t</span><span class="StringLit">&quot;</span>
+  <span class="Identifier">print</span> <span class="StringLit">&quot;</span><span class="EscapeSequence">\n</span><span class="StringLit">&quot;</span></pre><p>Note that the <tt class="docutils literal"><span class="pre">re</span></tt> module comes with an <tt class="docutils literal"><span class="pre">=~</span></tt> operator which is actually a binary operator. Thanks to Nim's <tt class="docutils literal"><span class="pre">this</span></tt> rewrite rule, we can also use it as an unary operator here! There is no need to wrap an arbitrary list of &quot;builtin&quot; operations to support our <tt class="docutils literal"><span class="pre">it</span></tt> feature.</p>
+<p>Now there is another thing that is not convenient for Perl-like scripting: The need for the explicit string to integer conversion via <tt class="docutils literal"><span class="pre">parseInt</span></tt>. We can write a converter to deal with this issue:</p>
+<pre class="listing"><span class="Keyword">converter</span> <span class="Identifier">toInt</span><span class="Punctuation">(</span><span class="Identifier">x</span><span class="Punctuation">:</span> <span class="Identifier">string</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">int</span> <span class="Operator">=</span> <span class="Identifier">parseInt</span><span class="Punctuation">(</span><span class="Identifier">x</span><span class="Punctuation">)</span></pre><p>All that is left to do is to clean things up a bit and distinguish between example code and library code.</p>
+
+<h1 id="library-code">Library code</h1><pre class="listing">
+<span class="Keyword">import</span> <span class="Identifier">re</span><span class="Punctuation">,</span> <span class="Identifier">strutils</span>
+<span class="Keyword">export</span> <span class="Identifier">re</span><span class="Punctuation">,</span> <span class="Identifier">strutils</span>
+
+<span class="Keyword">template</span> <span class="Identifier">perlish</span><span class="Operator">*</span><span class="Punctuation">(</span><span class="Identifier">body</span><span class="Punctuation">:</span> <span class="Identifier">untyped</span><span class="Punctuation">)</span> <span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">dirty</span><span class="Operator">.</span><span class="Punctuation">}</span> <span class="Operator">=</span>
+  <span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">this</span><span class="Punctuation">:</span> <span class="Identifier">it</span><span class="Operator">.</span><span class="Punctuation">}</span>
+  <span class="Keyword">block</span><span class="Punctuation">:</span>
+    <span class="Keyword">proc</span> <span class="Identifier">main</span><span class="Punctuation">(</span><span class="Identifier">it</span><span class="Punctuation">:</span> <span class="Keyword">var</span> <span class="Identifier">string</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+      <span class="Identifier">body</span>
+
+    <span class="Keyword">var</span> <span class="Identifier">buffer</span> <span class="Operator">=</span> <span class="Identifier">newStringOfCap</span><span class="Punctuation">(</span><span class="DecNumber">80</span><span class="Punctuation">)</span>
+    <span class="Identifier">main</span> <span class="Identifier">buffer</span>
+
+<span class="Keyword">template</span> <span class="Identifier">readline</span><span class="Operator">*</span><span class="Punctuation">(</span><span class="Identifier">it</span><span class="Punctuation">:</span> <span class="Keyword">var</span> <span class="Identifier">string</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">untyped</span> <span class="Operator">=</span> <span class="Identifier">stdin</span><span class="Operator">.</span><span class="Identifier">readLine</span><span class="Punctuation">(</span><span class="Identifier">it</span><span class="Punctuation">)</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">print</span><span class="Operator">*</span><span class="Punctuation">(</span><span class="Identifier">args</span><span class="Punctuation">:</span> <span class="Identifier">varargs</span><span class="Punctuation">[</span><span class="Identifier">string</span><span class="Punctuation">,</span> <span class="Punctuation">`</span><span class="Operator">$</span><span class="Punctuation">`</span><span class="Punctuation">]</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Keyword">for</span> <span class="Identifier">x</span> <span class="Keyword">in</span> <span class="Identifier">args</span><span class="Punctuation">:</span> <span class="Identifier">stdout</span><span class="Operator">.</span><span class="Identifier">write</span> <span class="Identifier">x</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">ensureLen</span><span class="Operator">*</span><span class="Punctuation">[</span><span class="Identifier">T</span><span class="Punctuation">]</span><span class="Punctuation">(</span><span class="Identifier">s</span><span class="Punctuation">:</span> <span class="Keyword">var</span> <span class="Identifier">seq</span><span class="Punctuation">[</span><span class="Identifier">T</span><span class="Punctuation">]</span><span class="Punctuation">;</span> <span class="Identifier">len</span><span class="Punctuation">:</span> <span class="Identifier">int</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Comment">## helper to mimic Perl's array accesses.</span>
+  <span class="Keyword">if</span> <span class="Identifier">len</span> <span class="Operator">&gt;</span> <span class="Identifier">s</span><span class="Operator">.</span><span class="Identifier">len</span><span class="Punctuation">:</span> <span class="Identifier">setLen</span><span class="Punctuation">(</span><span class="Identifier">s</span><span class="Punctuation">,</span> <span class="Identifier">len</span><span class="Punctuation">)</span>
+
+<span class="Keyword">converter</span> <span class="Identifier">toInt</span><span class="Operator">*</span><span class="Punctuation">(</span><span class="Identifier">x</span><span class="Punctuation">:</span> <span class="Identifier">string</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">int</span> <span class="Operator">=</span> <span class="Identifier">parseInt</span><span class="Punctuation">(</span><span class="Identifier">x</span><span class="Punctuation">)</span>
+</pre>
+<h1 id="example-code">Example code</h1><pre class="listing"><span class="Keyword">import</span> <span class="Identifier">perlish</span>
+
+<span class="Identifier">perlish</span><span class="Punctuation">:</span>
+  <span class="Keyword">var</span> <span class="Identifier">count</span> <span class="Operator">=</span> <span class="DecNumber">0</span>
+  <span class="Keyword">var</span> <span class="Identifier">s</span> <span class="Operator">=</span> <span class="Identifier">newSeq</span><span class="Punctuation">[</span><span class="Identifier">int</span><span class="Punctuation">]</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+  <span class="Keyword">while</span> <span class="Identifier">readLine</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+    <span class="Keyword">if</span> <span class="Operator">=~</span> <span class="RawData">re&quot;(\d+\s*)+&quot;</span><span class="Punctuation">:</span>
+      <span class="Keyword">let</span> <span class="Identifier">w</span> <span class="Operator">=</span> <span class="Identifier">splitWhitespace</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+      <span class="Identifier">inc</span> <span class="Identifier">count</span>
+      <span class="Keyword">for</span> <span class="Identifier">i</span> <span class="Keyword">in</span> <span class="FloatNumber">0.</span><span class="Operator">.</span><span class="Identifier">w</span><span class="Operator">.</span><span class="Identifier">high</span><span class="Punctuation">:</span>
+        <span class="Identifier">ensureLen</span> <span class="Identifier">s</span><span class="Punctuation">,</span> <span class="Identifier">i</span><span class="Operator">+</span><span class="DecNumber">1</span>
+        <span class="Identifier">s</span><span class="Punctuation">[</span><span class="Identifier">i</span><span class="Punctuation">]</span> <span class="Operator">+=</span> <span class="Identifier">w</span><span class="Punctuation">[</span><span class="Identifier">i</span><span class="Punctuation">]</span>
+  <span class="Keyword">for</span> <span class="Identifier">x</span> <span class="Keyword">in</span> <span class="Identifier">s</span><span class="Punctuation">:</span>
+    <span class="Identifier">print</span> <span class="Identifier">x</span> <span class="Operator">/</span> <span class="Identifier">count</span><span class="Punctuation">,</span> <span class="StringLit">&quot;</span><span class="EscapeSequence">\t</span><span class="StringLit">&quot;</span>
+  <span class="Identifier">print</span> <span class="StringLit">&quot;</span><span class="EscapeSequence">\n</span><span class="StringLit">&quot;</span>
+</pre>
+<h1 id="conclusion">Conclusion</h1><p>Now what's the point in all of this? Good question. It shows a bit of my philosophy as a language designer. Yes, Nim's features can be used in interesting and confusing ways resulting in bad code, but as a language designer I don't come up with arbitrary restrictions to prevent bad things since it would make the language more complex and not help much: Real bad code comes from bad design, not from the desire to save a few keystrokes.</p>
+<p>Happy hacking! </p>
+
+
+
+
+<script>window.markdeepOptions = {mode: 'html'};</script>
+<script src="markdeep/markdeep.min.js"></script>
+</div>
+
+<small>Generated: 2026-05-24 15:04:21 UTC</small>
+</div>
+</body>
+</html>

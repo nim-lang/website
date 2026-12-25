@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+
+<title>Personal words about version 1</title>
+<link rel="stylesheet" href="style/blog.css?dummy=here3">
+
+<meta property="og:title" content="Personal words about version 1" />
+<meta property="og:site_name" content="Nim Programming Language Personal Blog" />
+<meta property="og:type" content="website" />
+
+</head>
+<body>
+<div class="document" id="container">
+
+<header>
+    <h1 class="title">Araq's Musings</h1>
+</header>
+
+
+<div id="main" role="main">
+  
+<h1 id="personal-words-about-version-1">Personal words about version 1</h1><p><em>2019-09-23</em></p>
+<p>After all these years, we finally did it! The long expected version 1 is here.</p>
+<p>When I started Nim's development I had a small simple language in mind that compiles to C; its implementation should not be more than 20,000 lines of code. The core guideline has always been that Nim should be a small language with a macro system, which should be capable of extending Nim with all the features that the small core is missing.</p>
+<p>The current compiler plus the parts of the standard library it uses has roughly 140,000 lines of code, runs on a plethora of operating systems and CPU architectures, can also compile Nim code to C++ and JavaScript, and Nim's meta programming capabilities are top of the class. While the language is not nearly as small as I would like it to be, it turned out that meta programming cannot replace all the building blocks that a modern language needs to have.</p>
+<p>For example, while Nim manages to implement <tt class="docutils literal"><span class="pre">async</span></tt> via its macro system, the macro system needs to be able to compile code into a state machine. And these state machines need some form of <tt class="docutils literal"><span class="pre">goto</span></tt> and a way to capture their environment. So Nim's core needed to grow so called &quot;closure iterators&quot; to enable this.</p>
+<p>Furthermore, we don't really know yet how to leverage a macro system in order to give us extensibility on the type system level, so Nim's core needed generics and constraints for generics.</p>
+
+<h2 id="about-the-development-process">About the development process</h2><p>Having said that, I am pleased with the language's progress, and version 1 means that we now have a different development process: Previously Nim was driven way too much by the &quot;Principle of Least Surprise&quot; where everybody could claim &quot;er, I think this should work...&quot; and the implementation would follow along and grow some special cases. Special cases then might backfire and eventually make the system <em>harder</em> to understand and eventually <em>create</em> new surprises. Starting with version 1 we follow the &quot;spec first&quot; development: First we write an RFC, then we discuss it, then write the spec, then we implement it, then the insights gained from the implementation flow back into the spec.</p>
+<p>Yes, I know the spec/manual has some omissions and bugs but it's improving and the new &quot;destructors&quot; language feature was developed with the &quot;spec first&quot; approach and I can tell you that development, even with a flawed spec, works much better and produces a higher quality outcome.</p>
+
+<h2 id="nim-s-future">Nim's Future</h2><p>We want to focus on Nim's tooling, including Nimsuggest (Nim's code completion engine for diverse editors), Nimble (Nim's package manager) and Nimpretty (Nim's source code formatting tool). Personally I regard &quot;incremental recompilation&quot; (IC) the next big milestone for the Nim compiler. IC will further speed up Nim's already fast compile-times and cache the results of macro expansions and other constructs.</p>
+<p>About concepts and <tt class="docutils literal"><span class="pre">owned</span></tt>: People told me these two features are essential for shipping with version 1 because they change how Nim code should be written in practice. Actually I disagree, the language works well without <tt class="docutils literal"><span class="pre">concept</span></tt> and the existing concepts are also usable, albeit their syntax and semantics leave a lot to be desired. And it's unclear if we will end up with <tt class="docutils literal"><span class="pre">owned</span></tt> in the language, I also have other ideas how to improve Nim's memory management story.</p>
+<p>But this is all a bit besides the point. The point of version 1 was to finally ship what we have, not what we wish we had. The future is bright, version 1 is the beginning. It's like a marriage, it doesn't stop with the wedding.</p>
+
+
+
+
+<script>window.markdeepOptions = {mode: 'html'};</script>
+<script src="markdeep/markdeep.min.js"></script>
+</div>
+
+<small>Generated: 2020-08-30 07:16:51 UTC</small>
+</div>
+</body>
+</html>

@@ -1,0 +1,209 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+
+<title>Karax</title>
+<link rel="stylesheet" href="style/blog.css?dummy=here3">
+
+<meta property="og:title" content="Karax" />
+<meta property="og:site_name" content="Nim Programming Language Personal Blog" />
+<meta property="og:type" content="website" />
+
+</head>
+<body>
+<div class="document" id="container">
+
+<header>
+    <h1 class="title">Araq's Musings</h1>
+</header>
+
+
+<div id="main" role="main">
+  
+<h1 id="karax">Karax</h1><p><em>2017-11-20</em></p>
+<p><a class="reference external" href="https://github.com/pragmagic/karax">Karax</a> is a relatively simple library which leverages Nim's JS backend to allow the development of so called &quot;single page applications&quot; that run in the browser. In this blog post I will explain how its DSL works under the hood.</p>
+<p>In a following blog post we will have a look at <a class="reference external" href="https://github.com/Araq/ormin">Ormin</a>, a library for the construction of SQL queries and websocket based servers. We will then combine Karax and Ormin to create a simple, yet fully functional chat application.</p>
+<p>To start, run this:<pre>nimble install karax</pre>
+</p>
+<p>Unfortunately the nimble package does not install the examples to tinker with; <tt class="docutils literal"><span class="pre">git clone</span></tt> is an alternative:<pre>git clone https://github.com/pragmagic/karax.git
+cd karax
+nimble develop</pre>
+</p>
+
+<h1 id="hello-world">Hello World</h1><p>The simplest Karax program looks like this:</p>
+<pre class="listing"><span class="Keyword">include</span> <span class="Identifier">karax</span> <span class="Operator">/</span> <span class="Identifier">prelude</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">createDom</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">VNode</span> <span class="Operator">=</span>
+  <span class="Identifier">result</span> <span class="Operator">=</span> <span class="Identifier">buildHtml</span><span class="Punctuation">(</span><span class="Identifier">tdiv</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+    <span class="Identifier">text</span> <span class="StringLit">&quot;Hello World!&quot;</span>
+
+<span class="Identifier">setRenderer</span> <span class="Identifier">createDom</span>
+</pre><p>(Full example <a class="reference external" href="https://github.com/pragmagic/karax/blob/master/examples/helloworld.nim">here</a>.)</p>
+<p>Since <tt class="docutils literal"><span class="pre">div</span></tt> is a keyword in Nim, karax choose to use <tt class="docutils literal"><span class="pre">tdiv</span></tt> instead here. <tt class="docutils literal"><span class="pre">tdiv</span></tt> produces a <tt class="docutils literal"><span class="pre">&lt;div&gt;</span></tt> virtual DOM node.</p>
+<p>As you can see, karax comes with its own <tt class="docutils literal"><span class="pre">buildHtml</span></tt> DSL for convenient construction of (virtual) DOM trees (of type <tt class="docutils literal"><span class="pre">VNode</span></tt>). Karax provides a tiny build tool called <tt class="docutils literal"><span class="pre">karun</span></tt> that generates the HTML boilerplate code that embeds and invokes the generated JavaScript code:<pre>nim c tools/karun
+tools/karun -r helloworld.nim</pre>
+</p>
+<p>Via <tt class="docutils literal"><span class="pre">-d:debugKaraxDsl</span></tt> we can have a look at the produced Nim code by <tt class="docutils literal"><span class="pre">buildHtml</span></tt>:</p>
+<pre class="listing"><span class="Keyword">let</span> <span class="Identifier">tmp1</span> <span class="Operator">=</span> <span class="Identifier">tree</span><span class="Punctuation">(</span><span class="Identifier">VNodeKind</span><span class="Operator">.</span><span class="Identifier">tdiv</span><span class="Punctuation">)</span>
+<span class="Identifier">add</span><span class="Punctuation">(</span><span class="Identifier">tmp1</span><span class="Punctuation">,</span> <span class="Identifier">text</span> <span class="StringLit">&quot;Hello World!&quot;</span><span class="Punctuation">)</span>
+<span class="Identifier">tmp1</span></pre><p>(I shortened the IDs for better readability.)</p>
+<p>Ok, so <tt class="docutils literal"><span class="pre">buildHtml</span></tt> introduces temporaries and calls <tt class="docutils literal"><span class="pre">add</span></tt> for the tree construction so that it composes with all of Nim's control flow constructs:</p>
+<pre class="listing"><span class="Keyword">include</span> <span class="Identifier">karax</span> <span class="Operator">/</span> <span class="Identifier">prelude</span>
+<span class="Keyword">import</span> <span class="Identifier">random</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">createDom</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">VNode</span> <span class="Operator">=</span>
+  <span class="Identifier">result</span> <span class="Operator">=</span> <span class="Identifier">buildHtml</span><span class="Punctuation">(</span><span class="Identifier">tdiv</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+    <span class="Keyword">if</span> <span class="Identifier">rand</span><span class="Punctuation">(</span><span class="DecNumber">100</span><span class="Punctuation">)</span> <span class="Operator">&lt;=</span> <span class="DecNumber">50</span><span class="Punctuation">:</span>
+      <span class="Identifier">text</span> <span class="StringLit">&quot;Hello World!&quot;</span>
+    <span class="Keyword">else</span><span class="Punctuation">:</span>
+      <span class="Identifier">text</span> <span class="StringLit">&quot;Hello Universe&quot;</span>
+
+<span class="Identifier">randomize</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+<span class="Identifier">setRenderer</span> <span class="Identifier">createDom</span>
+</pre><p>Produces:</p>
+<pre class="listing"><span class="Keyword">let</span> <span class="Identifier">tmp1</span> <span class="Operator">=</span> <span class="Identifier">tree</span><span class="Punctuation">(</span><span class="Identifier">VNodeKind</span><span class="Operator">.</span><span class="Identifier">tdiv</span><span class="Punctuation">)</span>
+<span class="Keyword">if</span> <span class="Identifier">random</span><span class="Punctuation">(</span><span class="DecNumber">100</span><span class="Punctuation">)</span> <span class="Operator">&lt;=</span> <span class="DecNumber">50</span><span class="Punctuation">:</span>
+  <span class="Identifier">add</span><span class="Punctuation">(</span><span class="Identifier">tmp1</span><span class="Punctuation">,</span> <span class="Identifier">text</span> <span class="StringLit">&quot;Hello World!&quot;</span><span class="Punctuation">)</span>
+<span class="Keyword">else</span><span class="Punctuation">:</span>
+  <span class="Identifier">add</span><span class="Punctuation">(</span><span class="Identifier">tmp1</span><span class="Punctuation">,</span> <span class="Identifier">text</span> <span class="StringLit">&quot;Hello Universe&quot;</span><span class="Punctuation">)</span>
+<span class="Identifier">tmp1</span></pre>
+<h1 id="event-model">Event model</h1><p>Karax does not change the DOM's event model much, here is a program that writes &quot;Hello simulated universe&quot; on a button click:</p>
+<pre class="listing"><span class="Keyword">include</span> <span class="Identifier">karax</span> <span class="Operator">/</span> <span class="Identifier">prelude</span>
+
+<span class="Keyword">var</span> <span class="Identifier">lines</span><span class="Punctuation">:</span> <span class="Identifier">seq</span><span class="Punctuation">[</span><span class="Identifier">kstring</span><span class="Punctuation">]</span> <span class="Operator">=</span> <span class="Operator">@</span><span class="Punctuation">[</span><span class="Punctuation">]</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">createDom</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">VNode</span> <span class="Operator">=</span>
+  <span class="Identifier">result</span> <span class="Operator">=</span> <span class="Identifier">buildHtml</span><span class="Punctuation">(</span><span class="Identifier">tdiv</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+    <span class="Identifier">button</span><span class="Punctuation">:</span>
+      <span class="Identifier">text</span> <span class="StringLit">&quot;Say hello!&quot;</span>
+      <span class="Keyword">proc</span> <span class="Identifier">onclick</span><span class="Punctuation">(</span><span class="Identifier">ev</span><span class="Punctuation">:</span> <span class="Identifier">Event</span><span class="Punctuation">;</span> <span class="Identifier">n</span><span class="Punctuation">:</span> <span class="Identifier">VNode</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+        <span class="Identifier">lines</span><span class="Operator">.</span><span class="Identifier">add</span> <span class="StringLit">&quot;Hello simulated universe&quot;</span>
+    <span class="Keyword">for</span> <span class="Identifier">x</span> <span class="Keyword">in</span> <span class="Identifier">lines</span><span class="Punctuation">:</span>
+      <span class="Identifier">tdiv</span><span class="Punctuation">:</span>
+        <span class="Identifier">text</span> <span class="Identifier">x</span>
+
+<span class="Identifier">setRenderer</span> <span class="Identifier">createDom</span>
+</pre><p>(Full example <a class="reference external" href="https://github.com/pragmagic/karax/blob/master/examples/button.nim">here</a>.)</p>
+<p><tt class="docutils literal"><span class="pre">kstring</span></tt> is Karax's alias for <tt class="docutils literal"><span class="pre">cstring</span></tt> (which stands for &quot;compatible string&quot;; for the JS target that is an immutable JavaScript string) which is preferred for efficiency on the JS target. However, on the native targets <tt class="docutils literal"><span class="pre">kstring</span></tt> is mapped  to <tt class="docutils literal"><span class="pre">string</span></tt> for efficiency. The DSL for HTML construction is also avaible for the native targets (!) and the <tt class="docutils literal"><span class="pre">kstring</span></tt> abstraction helps to deal with these conflicting requirements.</p>
+<p>Karax's DSL is quite flexible when it comes to event handlers, so the following syntax is also supported:</p>
+<pre class="listing"><span class="Keyword">include</span> <span class="Identifier">karax</span> <span class="Operator">/</span> <span class="Identifier">prelude</span>
+<span class="Keyword">from</span> <span class="Identifier">sugar</span> <span class="Keyword">import</span> <span class="Punctuation">`</span><span class="Operator">=&gt;</span><span class="Punctuation">`</span>
+
+<span class="Keyword">var</span> <span class="Identifier">lines</span><span class="Punctuation">:</span> <span class="Identifier">seq</span><span class="Punctuation">[</span><span class="Identifier">kstring</span><span class="Punctuation">]</span> <span class="Operator">=</span> <span class="Operator">@</span><span class="Punctuation">[</span><span class="Punctuation">]</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">createDom</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">VNode</span> <span class="Operator">=</span>
+  <span class="Identifier">result</span> <span class="Operator">=</span> <span class="Identifier">buildHtml</span><span class="Punctuation">(</span><span class="Identifier">tdiv</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+    <span class="Identifier">button</span><span class="Punctuation">(</span><span class="Identifier">onclick</span> <span class="Operator">=</span> <span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Operator">=&gt;</span> <span class="Identifier">lines</span><span class="Operator">.</span><span class="Identifier">add</span> <span class="StringLit">&quot;Hello simulated universe&quot;</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+      <span class="Identifier">text</span> <span class="StringLit">&quot;Say hello!&quot;</span>
+    <span class="Keyword">for</span> <span class="Identifier">x</span> <span class="Keyword">in</span> <span class="Identifier">lines</span><span class="Punctuation">:</span>
+      <span class="Identifier">tdiv</span><span class="Punctuation">:</span>
+        <span class="Identifier">text</span> <span class="Identifier">x</span>
+
+<span class="Identifier">setRenderer</span> <span class="Identifier">createDom</span>
+</pre><p>(Full example <a class="reference external" href="https://github.com/pragmagic/karax/blob/master/examples/buttonlambda.nim">here</a>.)</p>
+<p>The <tt class="docutils literal"><span class="pre">buildHtml</span></tt> macro produces this code for us:</p>
+<pre class="listing"><span class="Keyword">let</span> <span class="Identifier">tmp2</span> <span class="Operator">=</span> <span class="Identifier">tree</span><span class="Punctuation">(</span><span class="Identifier">VNodeKind</span><span class="Operator">.</span><span class="Identifier">tdiv</span><span class="Punctuation">)</span>
+<span class="Keyword">let</span> <span class="Identifier">tmp3</span> <span class="Operator">=</span> <span class="Identifier">tree</span><span class="Punctuation">(</span><span class="Identifier">VNodeKind</span><span class="Operator">.</span><span class="Identifier">button</span><span class="Punctuation">)</span>
+<span class="Identifier">addEventHandler</span><span class="Punctuation">(</span><span class="Identifier">tmp3</span><span class="Punctuation">,</span> <span class="Identifier">EventKind</span><span class="Operator">.</span><span class="Identifier">onclick</span><span class="Punctuation">,</span>
+                <span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Operator">=&gt;</span> <span class="Identifier">lines</span><span class="Operator">.</span><span class="Identifier">add</span> <span class="StringLit">&quot;Hello simulated universe&quot;</span><span class="Punctuation">,</span> <span class="Identifier">kxi</span><span class="Punctuation">)</span>
+<span class="Identifier">add</span><span class="Punctuation">(</span><span class="Identifier">tmp3</span><span class="Punctuation">,</span> <span class="Identifier">text</span> <span class="StringLit">&quot;Say hello!&quot;</span><span class="Punctuation">)</span>
+<span class="Identifier">add</span><span class="Punctuation">(</span><span class="Identifier">tmp2</span><span class="Punctuation">,</span> <span class="Identifier">tmp3</span><span class="Punctuation">)</span>
+<span class="Keyword">for</span> <span class="Identifier">x</span> <span class="Keyword">in</span> <span class="Identifier">lines</span><span class="Punctuation">:</span>
+  <span class="Keyword">let</span> <span class="Identifier">tmp4</span> <span class="Operator">=</span> <span class="Identifier">tree</span><span class="Punctuation">(</span><span class="Identifier">VNodeKind</span><span class="Operator">.</span><span class="Identifier">tdiv</span><span class="Punctuation">)</span>
+  <span class="Identifier">add</span><span class="Punctuation">(</span><span class="Identifier">tmp4</span><span class="Punctuation">,</span> <span class="Identifier">text</span> <span class="Identifier">x</span><span class="Punctuation">)</span>
+  <span class="Identifier">add</span><span class="Punctuation">(</span><span class="Identifier">tmp2</span><span class="Punctuation">,</span> <span class="Identifier">tmp4</span><span class="Punctuation">)</span>
+<span class="Identifier">tmp2</span></pre><p>As the examples grow larger it becomes more and more visible of what a DSL that composes with the builtin Nim control flow constructs buys us. Once you have tasted this power there is no going back and languages without AST based macro system simply don't cut it anymore.</p>
+
+<h1 id="dom-diffing">DOM diffing</h1><p>Ok, so now we have seen DOM creation and event handlers. But how does Karax actually keep the DOM up to date? The trick is that every event handler is wrapped in a helper proc that triggers a <em>redraw</em> operation that calls the <em>renderer</em> that you initially passed to <tt class="docutils literal"><span class="pre">setRenderer</span></tt>. So a new virtual DOM is created and compared against the previous virtual DOM. This comparison produces a patch set that is then applied to the real DOM the browser uses internally. This process is called &quot;virtual DOM diffing&quot; and other frameworks, most notably Facebook's <em>React</em>, do quite similar things. The virtual DOM is faster to create and manipulate than the real DOM so this approach is quite efficient.</p>
+<p>Karax also offers &quot;reactive&quot; extensions that use a dynamic dependency graph to compute the minimal set of state updates. However, these are harder to use and in practice these constant virtual DOM recreations are more than fast enough.</p>
+
+<h1 id="form-validation">Form validation</h1><p>The chat application we're writing should have a simple &quot;login&quot; mechanism consisting of <tt class="docutils literal"><span class="pre">username</span></tt> and <tt class="docutils literal"><span class="pre">password</span></tt> and a <tt class="docutils literal"><span class="pre">login</span></tt> button. The login button should only be clickable if <tt class="docutils literal"><span class="pre">username</span></tt> and <tt class="docutils literal"><span class="pre">password</span></tt> are not empty. An error message should be shown as long as one input field is empty.</p>
+<p>To create new UI elements we write a <tt class="docutils literal"><span class="pre">loginField</span></tt> proc that returns a <tt class="docutils literal"><span class="pre">VNode</span></tt>:</p>
+<pre class="listing"><span class="Keyword">proc</span> <span class="Identifier">loginField</span><span class="Punctuation">(</span><span class="Identifier">desc</span><span class="Punctuation">,</span> <span class="Identifier">field</span><span class="Punctuation">,</span> <span class="Identifier">class</span><span class="Punctuation">:</span> <span class="Identifier">kstring</span><span class="Punctuation">;</span>
+                <span class="Identifier">validator</span><span class="Punctuation">:</span> <span class="Keyword">proc</span> <span class="Punctuation">(</span><span class="Identifier">field</span><span class="Punctuation">:</span> <span class="Identifier">kstring</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Keyword">proc</span> <span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">VNode</span> <span class="Operator">=</span>
+  <span class="Identifier">result</span> <span class="Operator">=</span> <span class="Identifier">buildHtml</span><span class="Punctuation">(</span><span class="Identifier">tdiv</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+    <span class="Identifier">label</span><span class="Punctuation">(</span><span class="Punctuation">`</span><span class="Keyword">for</span><span class="Punctuation">`</span> <span class="Operator">=</span> <span class="Identifier">field</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+      <span class="Identifier">text</span> <span class="Identifier">desc</span>
+    <span class="Identifier">input</span><span class="Punctuation">(</span><span class="Identifier">class</span> <span class="Operator">=</span> <span class="Identifier">class</span><span class="Punctuation">,</span> <span class="Identifier">id</span> <span class="Operator">=</span> <span class="Identifier">field</span><span class="Punctuation">,</span> <span class="Identifier">onchange</span> <span class="Operator">=</span> <span class="Identifier">validator</span><span class="Punctuation">(</span><span class="Identifier">field</span><span class="Punctuation">)</span><span class="Punctuation">)</span></pre><p>We use the <tt class="docutils literal"><span class="pre">karax / errors</span></tt> module to help with this error logic. The <tt class="docutils literal"><span class="pre">errors</span></tt> module is mostly a mapping from strings to strings but it turned out that the logic is tricky enough to warrant a library solution. <tt class="docutils literal"><span class="pre">validateNotEmpty</span></tt> returns a closure that captures the <tt class="docutils literal"><span class="pre">field</span></tt> parameter:</p>
+<pre class="listing"><span class="Keyword">proc</span> <span class="Identifier">validateNotEmpty</span><span class="Punctuation">(</span><span class="Identifier">field</span><span class="Punctuation">:</span> <span class="Identifier">kstring</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Keyword">proc</span> <span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Identifier">result</span> <span class="Operator">=</span> <span class="Keyword">proc</span> <span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+    <span class="Keyword">let</span> <span class="Identifier">x</span> <span class="Operator">=</span> <span class="Identifier">getVNodeById</span><span class="Punctuation">(</span><span class="Identifier">field</span><span class="Punctuation">)</span>
+    <span class="Keyword">if</span> <span class="Identifier">x</span><span class="Operator">.</span><span class="Identifier">text</span><span class="Operator">.</span><span class="Identifier">isNil</span> <span class="Keyword">or</span> <span class="Identifier">x</span><span class="Operator">.</span><span class="Identifier">text</span> <span class="Operator">==</span> <span class="StringLit">&quot;&quot;</span><span class="Punctuation">:</span>
+      <span class="Identifier">errors</span><span class="Operator">.</span><span class="Identifier">setError</span><span class="Punctuation">(</span><span class="Identifier">field</span><span class="Punctuation">,</span> <span class="Identifier">field</span> <span class="Operator">&amp;</span> <span class="StringLit">&quot; must not be empty&quot;</span><span class="Punctuation">)</span>
+    <span class="Keyword">else</span><span class="Punctuation">:</span>
+      <span class="Identifier">errors</span><span class="Operator">.</span><span class="Identifier">setError</span><span class="Punctuation">(</span><span class="Identifier">field</span><span class="Punctuation">,</span> <span class="StringLit">&quot;&quot;</span><span class="Punctuation">)</span></pre><p>This indirection is required because event handlers in Karax need to have the type <tt class="docutils literal"><span class="pre">proc ()</span></tt> or <tt class="docutils literal"><span class="pre">proc (ev: Event; n: VNode)</span></tt>. The errors module also gives us a handy <tt class="docutils literal"><span class="pre">disableOnError</span></tt> helper. It returns <tt class="docutils literal"><span class="pre">&quot;disabled&quot;</span></tt> if there are errors. Now we have all the pieces together to write our login dialog:</p>
+<pre class="listing"><span class="Comment"># some consts in order to prevent typos:</span>
+<span class="Keyword">const</span>
+  <span class="Identifier">username</span> <span class="Operator">=</span> <span class="RawData">kstring&quot;username&quot;</span>
+  <span class="Identifier">password</span> <span class="Operator">=</span> <span class="RawData">kstring&quot;password&quot;</span>
+
+<span class="Keyword">var</span> <span class="Identifier">loggedIn</span><span class="Punctuation">:</span> <span class="Identifier">bool</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">loginDialog</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">VNode</span> <span class="Operator">=</span>
+  <span class="Identifier">result</span> <span class="Operator">=</span> <span class="Identifier">buildHtml</span><span class="Punctuation">(</span><span class="Identifier">tdiv</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+    <span class="Keyword">if</span> <span class="Keyword">not</span> <span class="Identifier">loggedIn</span><span class="Punctuation">:</span>
+      <span class="Identifier">loginField</span><span class="Punctuation">(</span><span class="StringLit">&quot;Name :&quot;</span><span class="Punctuation">,</span> <span class="Identifier">username</span><span class="Punctuation">,</span> <span class="StringLit">&quot;input&quot;</span><span class="Punctuation">,</span> <span class="Identifier">validateNotEmpty</span><span class="Punctuation">)</span>
+      <span class="Identifier">loginField</span><span class="Punctuation">(</span><span class="StringLit">&quot;Password: &quot;</span><span class="Punctuation">,</span> <span class="Identifier">password</span><span class="Punctuation">,</span> <span class="StringLit">&quot;password&quot;</span><span class="Punctuation">,</span> <span class="Identifier">validateNotEmpty</span><span class="Punctuation">)</span>
+      <span class="Identifier">button</span><span class="Punctuation">(</span><span class="Identifier">onclick</span> <span class="Operator">=</span> <span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Operator">=&gt;</span> <span class="Punctuation">(</span><span class="Identifier">loggedIn</span> <span class="Operator">=</span> <span class="Identifier">true</span><span class="Punctuation">)</span><span class="Punctuation">,</span> <span class="Identifier">disabled</span> <span class="Operator">=</span> <span class="Identifier">errors</span><span class="Operator">.</span><span class="Identifier">disableOnError</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+        <span class="Identifier">text</span> <span class="StringLit">&quot;Login&quot;</span>
+      <span class="Identifier">p</span><span class="Punctuation">:</span>
+        <span class="Identifier">text</span> <span class="Identifier">errors</span><span class="Operator">.</span><span class="Identifier">getError</span><span class="Punctuation">(</span><span class="Identifier">username</span><span class="Punctuation">)</span>
+      <span class="Identifier">p</span><span class="Punctuation">:</span>
+        <span class="Identifier">text</span> <span class="Identifier">errors</span><span class="Operator">.</span><span class="Identifier">getError</span><span class="Punctuation">(</span><span class="Identifier">password</span><span class="Punctuation">)</span>
+    <span class="Keyword">else</span><span class="Punctuation">:</span>
+      <span class="Identifier">p</span><span class="Punctuation">:</span>
+        <span class="Identifier">text</span> <span class="StringLit">&quot;You are now logged in.&quot;</span>
+
+<span class="Identifier">setRenderer</span> <span class="Identifier">loginDialog</span></pre><p>(Full example <a class="reference external" href="https://github.com/pragmagic/karax/blob/master/examples/login.nim">here</a>.)</p>
+<p>This code still has a bug though, when you run it, the <tt class="docutils literal"><span class="pre">login</span></tt> button is not disabled until some input fields are validated! This is easily fixed, at initialization we have to do:</p>
+<pre class="listing"><span class="Identifier">setError</span> <span class="Identifier">username</span><span class="Punctuation">,</span> <span class="Identifier">username</span> <span class="Operator">&amp;</span> <span class="StringLit">&quot; must not be empty&quot;</span>
+<span class="Identifier">setError</span> <span class="Identifier">password</span><span class="Punctuation">,</span> <span class="Identifier">password</span> <span class="Operator">&amp;</span> <span class="StringLit">&quot; must not be empty&quot;</span></pre><p>There are likely more elegant solutions to this problem.</p>
+
+<h1 id="chat-frontend">Chat frontend</h1><p>Once logged in, we are allowed to send new messages, the code for this is straight-forward:</p>
+<pre class="listing"><span class="Keyword">const</span>
+  <span class="Identifier">message</span> <span class="Operator">=</span> <span class="StringLit">&quot;message&quot;</span>
+
+<span class="Keyword">type</span>
+  <span class="Identifier">TextMessage</span> <span class="Operator">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+    <span class="Identifier">name</span><span class="Punctuation">,</span> <span class="Identifier">content</span><span class="Punctuation">:</span> <span class="Identifier">kstring</span>
+
+<span class="Keyword">var</span> <span class="Identifier">allMessages</span><span class="Punctuation">:</span> <span class="Identifier">seq</span><span class="Punctuation">[</span><span class="Identifier">Message</span><span class="Punctuation">]</span> <span class="Operator">=</span> <span class="Operator">@</span><span class="Punctuation">[</span><span class="Punctuation">]</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">doSendMessage</span><span class="Punctuation">(</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Keyword">let</span> <span class="Identifier">inputField</span> <span class="Operator">=</span> <span class="Identifier">getVNodeById</span><span class="Punctuation">(</span><span class="Identifier">message</span><span class="Punctuation">)</span>
+  <span class="Identifier">allMessages</span><span class="Operator">.</span><span class="Identifier">add</span><span class="Punctuation">(</span><span class="Identifier">TextMessage</span><span class="Punctuation">(</span><span class="Identifier">name</span><span class="Punctuation">:</span> <span class="StringLit">&quot;you&quot;</span><span class="Punctuation">,</span> <span class="Identifier">content</span><span class="Punctuation">:</span> <span class="Identifier">inputField</span><span class="Operator">.</span><span class="Identifier">text</span><span class="Punctuation">)</span><span class="Punctuation">)</span>
+  <span class="Identifier">inputField</span><span class="Operator">.</span><span class="Identifier">setInputText</span> <span class="StringLit">&quot;&quot;</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">main</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">VNode</span> <span class="Operator">=</span>
+  <span class="Identifier">result</span> <span class="Operator">=</span> <span class="Identifier">buildHtml</span><span class="Punctuation">(</span><span class="Identifier">tdiv</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+    <span class="Identifier">loginDialog</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+    <span class="Identifier">tdiv</span><span class="Punctuation">:</span>
+      <span class="Identifier">table</span><span class="Punctuation">:</span>
+        <span class="Keyword">for</span> <span class="Identifier">m</span> <span class="Keyword">in</span> <span class="Identifier">allMessages</span><span class="Punctuation">:</span>
+          <span class="Identifier">tr</span><span class="Punctuation">:</span>
+            <span class="Identifier">td</span><span class="Punctuation">:</span>
+              <span class="Identifier">bold</span><span class="Punctuation">:</span>
+                <span class="Identifier">text</span> <span class="Identifier">m</span><span class="Operator">.</span><span class="Identifier">name</span>
+            <span class="Identifier">td</span><span class="Punctuation">:</span>
+              <span class="Identifier">text</span> <span class="Identifier">m</span><span class="Operator">.</span><span class="Identifier">content</span>
+    <span class="Identifier">tdiv</span><span class="Punctuation">:</span>
+      <span class="Keyword">if</span> <span class="Identifier">loggedIn</span><span class="Punctuation">:</span>
+        <span class="Identifier">label</span><span class="Punctuation">(</span><span class="Punctuation">`</span><span class="Keyword">for</span><span class="Punctuation">`</span> <span class="Operator">=</span> <span class="Identifier">message</span><span class="Punctuation">)</span><span class="Punctuation">:</span>
+          <span class="Identifier">text</span> <span class="StringLit">&quot;Message: &quot;</span>
+        <span class="Identifier">input</span><span class="Punctuation">(</span><span class="Identifier">class</span> <span class="Operator">=</span> <span class="StringLit">&quot;input&quot;</span><span class="Punctuation">,</span> <span class="Identifier">id</span> <span class="Operator">=</span> <span class="Identifier">message</span><span class="Punctuation">,</span> <span class="Identifier">onkeyupenter</span> <span class="Operator">=</span> <span class="Identifier">doSendMessage</span><span class="Punctuation">)</span></pre><p>(Full example <a class="reference external" href="https://github.com/pragmagic/karax/blob/master/examples/toychat.nim">here</a>.)</p>
+<p>Without a server that takes our written messages and tells us what other users wrote this is a rather limited example though. In the next post I'll talk about how Ormin can give us a websockets based backend server. Karax and Ormin are a powerful combination for application development, stay tuned! </p>
+
+
+
+
+<script>window.markdeepOptions = {mode: 'html'};</script>
+<script src="markdeep/markdeep.min.js"></script>
+</div>
+
+<small>Generated: 2020-08-30 07:16:51 UTC</small>
+</div>
+</body>
+</html>
