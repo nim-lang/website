@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+
+<title>Implementing NIF in Nim</title>
+<link rel="stylesheet" href="style/blog.css?dummy=here3">
+
+<meta property="og:title" content="Implementing NIF in Nim" />
+<meta property="og:site_name" content="Nim Programming Language Personal Blog" />
+<meta property="og:type" content="website" />
+
+</head>
+<body>
+<div class="document" id="container">
+
+<header>
+    <h1 class="title">Araq's Musings</h1>
+</header>
+
+
+<div id="main" role="main">
+  
+<h1 id="implementing-nif-in-nim">Implementing NIF in Nim</h1><p><em>2026-03-19</em></p>
+<p>This is a follow-up to the NIF introduction. Here I focus on how NIF is implemented in Nim and what makes it special.</p>
+
+<h2 id="data-modelcolon-tokens-not-trees">Data model: tokens, not trees</h2><p>Nim is based on ASTs (&quot;abstract syntax trees&quot;). Nim is somewhat special in that it exposes its AST to programmers directly in its macro system. For <a class="reference external" href="https://github.com/nim-lang/nimony">Nimony</a>, I revisited this design decision, as ASTs are not as flexible as token streams: transformations often become simpler when the structure can be broken up for a short amount of time. We'll see examples of this later.</p>
+<p>Hence the entire implementation is based on token streams! A token is represented as:</p>
+<p><pre class="listing">
+<span class="Keyword">type</span>
+  <span class="Identifier">PackedToken</span><span class="Operator">*</span> <span class="Operator">=</span> <span class="Keyword">object</span>
+    <span class="Identifier">x</span><span class="Punctuation">:</span> <span class="Identifier">uint32</span>
+    <span class="Identifier">info</span><span class="Operator">*:</span> <span class="Identifier">PackedLineInfo</span>
+</pre></p>
+<p>A <tt class="docutils literal"><span class="pre">PackedToken</span></tt> takes 8 bytes in memory. The <tt class="docutils literal"><span class="pre">x</span></tt> payload field is conceptually:</p>
+<p><pre class="listing"><span class="Keyword">type</span>
+  <span class="Identifier">NifKind</span><span class="Operator">*</span> <span class="Operator">=</span> <span class="Keyword">enum</span>
+    <span class="Identifier">UnknownToken</span><span class="Punctuation">,</span> <span class="Identifier">EofToken</span><span class="Punctuation">,</span>
+    <span class="Identifier">DotToken</span><span class="Punctuation">,</span> <span class="Identifier">Ident</span><span class="Punctuation">,</span> <span class="Identifier">Symbol</span><span class="Punctuation">,</span> <span class="Identifier">SymbolDef</span><span class="Punctuation">,</span>
+    <span class="Identifier">StringLit</span><span class="Punctuation">,</span> <span class="Identifier">CharLit</span><span class="Punctuation">,</span> <span class="Identifier">IntLit</span><span class="Punctuation">,</span> <span class="Identifier">UIntLit</span><span class="Punctuation">,</span> <span class="Identifier">FloatLit</span><span class="Punctuation">,</span>
+    <span class="Identifier">ParLe</span><span class="Punctuation">,</span> <span class="Identifier">ParRi</span>
+
+<span class="Keyword">type</span>
+  <span class="Identifier">Payload</span> <span class="Operator">=</span> <span class="Keyword">object</span>
+    <span class="Keyword">case</span> <span class="Identifier">kind</span><span class="Punctuation">:</span> <span class="Identifier">NifKind</span>  <span class="Comment"># 4 bits</span>
+    <span class="Keyword">of</span> <span class="Identifier">UnknownToken</span><span class="Punctuation">,</span> <span class="Identifier">EofToken</span><span class="Punctuation">,</span> <span class="Identifier">DotToken</span><span class="Punctuation">:</span>
+      <span class="Keyword">discard</span>
+    <span class="Keyword">of</span> <span class="Identifier">Ident</span><span class="Punctuation">:</span>
+      <span class="Identifier">name</span><span class="Punctuation">:</span> <span class="Identifier">StrId</span>   <span class="Comment"># 28 bits</span>
+    <span class="Keyword">of</span> <span class="Identifier">Symbol</span><span class="Punctuation">,</span> <span class="Identifier">SymbolDef</span><span class="Punctuation">:</span>
+      <span class="Identifier">id</span><span class="Punctuation">:</span> <span class="Identifier">SymId</span>     <span class="Comment"># 28 bits</span>
+    <span class="Keyword">of</span> <span class="Identifier">StringLit</span><span class="Punctuation">:</span>
+      <span class="Identifier">str</span><span class="Punctuation">:</span> <span class="Identifier">StrId</span>    <span class="Comment"># 28 bits</span>
+    <span class="Keyword">of</span> <span class="Identifier">CharLit</span><span class="Punctuation">:</span>
+      <span class="Identifier">c</span><span class="Punctuation">:</span> <span class="Identifier">char</span>       <span class="Comment"># 8 bits</span>
+    <span class="Keyword">of</span> <span class="Identifier">IntLit</span><span class="Punctuation">:</span>
+      <span class="Identifier">i</span><span class="Punctuation">:</span> <span class="Identifier">IntId</span>      <span class="Comment"># 28 bits</span>
+    <span class="Keyword">of</span> <span class="Identifier">UIntLit</span><span class="Punctuation">:</span>
+      <span class="Identifier">u</span><span class="Punctuation">:</span> <span class="Identifier">UIntId</span>     <span class="Comment"># 28 bits</span>
+    <span class="Keyword">of</span> <span class="Identifier">FloatLit</span><span class="Punctuation">:</span>
+      <span class="Identifier">f</span><span class="Punctuation">:</span> <span class="Identifier">FloatId</span>    <span class="Comment"># 28 bits</span>
+    <span class="Keyword">of</span> <span class="Identifier">ParLe</span><span class="Punctuation">:</span>
+      <span class="Identifier">tag</span><span class="Punctuation">:</span> <span class="Identifier">TagId</span>    <span class="Comment"># 28 bits</span>
+    <span class="Keyword">of</span> <span class="Identifier">ParRi</span><span class="Punctuation">:</span>
+      <span class="Keyword">discard</span></pre></p>
+<p>As you can see, we couldn't use this structure directly, as Nim doesn't offer 4- and 28-bit numbers. So in the implementation we use getters and setters to extract the bits from the <tt class="docutils literal"><span class="pre">x</span></tt> field. The code for that is negligible in the greater scheme of things. Nimony is about 56_000 lines of code.</p>
+<p>The type <tt class="docutils literal"><span class="pre">TokenBuf</span></tt> is a custom seq-like type that stores a list of tokens. <tt class="docutils literal"><span class="pre">TokenBuf</span></tt> is an append-only buffer that supports a runtime &quot;frozen&quot; mode turning it immutable for an arbitrary number of readers. The readers are called &quot;cursors&quot; and they are lightweight objects that can be used to traverse the token stream. More on this later.</p>
+
+<h2 id="line-information-in-4-bytes">Line information in 4 bytes</h2><p>Line information is aggressively packed in <tt class="docutils literal"><span class="pre">nimony/src/lib/lineinfos.nim</span></tt>. The format uses a <strong>32-bit</strong> value with a split layout:</p>
+<ul class="simple"><li>10 bits for file id (up to 1024 files),</li>
+<li>14 bits for line,</li>
+<li>7 bits for column,</li>
+<li>1 bit for &quot;aside&quot; storage or payload.</li>
+</ul>
+<p>If any field overflows, the line info is stored in a side table. This keeps the common case small and makes line info cheap enough to store on every token.</p>
+
+<h2 id="openminusended-tags-but-enums-everywhere">Open-ended tags, but enums everywhere</h2><p>NIF's tag set is extensible, yet the implementation uses <strong>enums instead of strings</strong> almost everywhere. This is achieved by code generation:</p>
+<ul class="simple"><li><tt class="docutils literal"><span class="pre">nimony/tools/gen_tags.nim</span></tt> reads <tt class="docutils literal"><span class="pre">doc/tags.md</span></tt>.</li>
+<li>It emits <tt class="docutils literal"><span class="pre">TagEnum</span></tt> and a number of tag-specific enums.</li>
+<li>All enums use the same numeric tag ids, so they are <strong>byte-compatible</strong>.</li>
+</ul>
+<p>This gives you compile-time safety and compact storage for tags while keeping the format open-ended. Unknown tags still flow through as plain tag ids; known tags get a typed enum in the layer that cares about them.</p>
+
+<h2 id="token-streams-tokenbuf-and-cursor">Token streams, <tt class="docutils literal"><span class="pre">TokenBuf</span></tt>, and <tt class="docutils literal"><span class="pre">Cursor</span></tt></h2><p>The &quot;tree&quot; is represented as a stream of <tt class="docutils literal"><span class="pre">PackedToken</span></tt> values. There are two core roles:</p>
+<ul class="simple"><li><strong>Producers</strong> build token buffers (<tt class="docutils literal"><span class="pre">TokenBuf</span></tt>) by appending tokens.</li>
+<li><strong>Traversals</strong> use lightweight <tt class="docutils literal"><span class="pre">Cursor</span></tt> objects to walk the stream.</li>
+</ul>
+<p><tt class="docutils literal"><span class="pre">TokenBuf</span></tt> is an append-only buffer with a small growable array. It supports bulk operations like &quot;add subtree&quot;, insertion, and replacement without building node objects. <tt class="docutils literal"><span class="pre">Cursor</span></tt> is a thin pointer + remaining-length pair that can skip subtrees by counting parentheses. This gives you tree-like operations without allocating a tree.</p>
+<p>The crucial detail is that <tt class="docutils literal"><span class="pre">ParRi</span></tt> is <strong>explicit</strong> in the stream. We never reconstruct a tree only to throw it away again; the closing parentheses are already there, so a traversal can skip subtrees and splice new ones in place. The tree exists only <em>implicitly</em> in the call stack as we traverse the token stream.</p>
+
+<h2 id="memory-safety-of-cursors">Memory safety of cursors</h2><p>A <tt class="docutils literal"><span class="pre">Cursor</span></tt> is a read-only view into a <tt class="docutils literal"><span class="pre">TokenBuf</span></tt>. When you create a cursor via <tt class="docutils literal"><span class="pre">beginRead</span></tt>, the buffer is <strong>sealed</strong> — it cannot be modified while any cursor is active. This prevents the classic iterator invalidation bugs where a container is mutated during traversal.</p>
+<p>Cursors also carry a <tt class="docutils literal"><span class="pre">rem</span></tt> field: the number of tokens remaining in the view. Every <tt class="docutils literal"><span class="pre">inc</span></tt> operation decrements <tt class="docutils literal"><span class="pre">rem</span></tt>, and every <tt class="docutils literal"><span class="pre">skip</span></tt> decrements it by the size of the skipped subtree. This gives us <strong>spatial memory safety</strong> — a cursor cannot walk past the end of its buffer because <tt class="docutils literal"><span class="pre">rem</span></tt> bounds every operation.</p>
+<p>What we lack is <strong>temporal memory safety</strong>. A cursor does not keep its buffer alive. If the <tt class="docutils literal"><span class="pre">TokenBuf</span></tt> is deallocated while a cursor still points into it, you get a dangling pointer. In Nim terms, a <tt class="docutils literal"><span class="pre">Cursor</span></tt> should probably use custom lifetime tracking hooks for keeping the buffer itself alive, but currently it does not.</p>
+<p>In practice, the resulting bugs have been found quickly — the access patterns are predictable enough that dangling cursors manifest as immediate crashes rather than silent corruption. But this is an immature solution. A more robust design would have cursors prevent their buffers from being deallocated. For now, discipline and short cursor lifetimes are the workaround.</p>
+
+<h2 id="nim-2-s-lifetime-hooks-in-action">Nim 2's lifetime hooks in action</h2><p>This safety model is only possible because of <strong>Nim 2's lifetime tracking hooks</strong>. A <tt class="docutils literal"><span class="pre">TokenBuf</span></tt> has copying disabled:</p>
+<pre class="listing"><span class="Keyword">type</span>
+  <span class="Identifier">TokenBuf</span><span class="Operator">*</span> <span class="Operator">=</span> <span class="Keyword">object</span>
+    <span class="Identifier">data</span><span class="Punctuation">:</span> <span class="Identifier">seq</span><span class="Punctuation">[</span><span class="Identifier">PackedToken</span><span class="Punctuation">]</span>
+    <span class="Identifier">readers</span><span class="Punctuation">:</span> <span class="Identifier">int</span>  <span class="Comment"># number of active cursors</span>
+
+<span class="Keyword">proc</span> <span class="Punctuation">`</span><span class="Operator">=</span><span class="Identifier">copy</span><span class="Punctuation">`</span><span class="Operator">*</span><span class="Punctuation">(</span><span class="Identifier">dest</span><span class="Punctuation">:</span> <span class="Keyword">var</span> <span class="Identifier">TokenBuf</span><span class="Punctuation">;</span> <span class="Identifier">src</span><span class="Punctuation">:</span> <span class="Identifier">TokenBuf</span><span class="Punctuation">)</span> <span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">error</span><span class="Operator">.</span><span class="Punctuation">}</span></pre><p>The <tt class="docutils literal"><span class="pre">{.error.}</span></tt> annotation makes any attempt to copy a <tt class="docutils literal"><span class="pre">TokenBuf</span></tt> a compile-time error. This is essential: if buffers could be silently copied, the sealing mechanism would be meaningless — you could seal a copy while mutating the original.</p>
+<p>Instead, buffers must be explicitly moved (<tt class="docutils literal"><span class="pre">ensureMove</span></tt>). The <tt class="docutils literal"><span class="pre">readers</span></tt> field tracks how many cursors are active; <tt class="docutils literal"><span class="pre">beginRead</span></tt> increments it and <tt class="docutils literal"><span class="pre">endRead</span></tt> decrements it. Any mutation while there are readers left is a runtime error.</p>
+<p>The hooks — <tt class="docutils literal"><span class="pre">=copy</span></tt>, <tt class="docutils literal"><span class="pre">=sink</span></tt>, <tt class="docutils literal"><span class="pre">=destroy</span></tt> — give us fine-grained control over when and how data moves through the system. Most Nim programmers use these hooks indirectly through the standard library. Here we use them directly to give us exactly the data structures we need.</p>
+<p>This is what Nim 2's ownership model enables; Nim 1 could not express custom containers well. <strong>The language's own advances are enabling its successor.</strong></p>
+
+<h2 id="tree-transformations-without-trees">Tree transformations without trees</h2><p>This design makes transformations surprisingly direct. Some real examples:</p>
+<ul class="simple"><li><tt class="docutils literal"><span class="pre">nimony/src/nimony/derefs.nim</span></tt> inserts hidden <tt class="docutils literal"><span class="pre">haddr</span></tt> / <tt class="docutils literal"><span class="pre">hderef</span></tt> nodes by walking a <tt class="docutils literal"><span class="pre">Cursor</span></tt> and emitting a new <tt class="docutils literal"><span class="pre">TokenBuf</span></tt>. The logic is entirely about token sequences and parentheses balancing.</li>
+<li><tt class="docutils literal"><span class="pre">nimony/src/hexer/duplifier.nim</span></tt> performs ownership-aware rewrites (dup, move, destroy) with the same model: scan with a cursor, emit into a buffer, skip subtrees when needed.</li>
+<li><tt class="docutils literal"><span class="pre">nimony/src/njvl/nj.nim</span></tt> turns Nimony IR into a jump-free NJVL form and uses <tt class="docutils literal"><span class="pre">closeBasicBlock</span></tt> to close pending <tt class="docutils literal"><span class="pre">else</span></tt> branches by emitting <tt class="docutils literal"><span class="pre">ParRi</span></tt> tokens. The correctness of the transformation is tied directly to balancing those explicit sentinels.</li>
+</ul>
+<p>There is no temporary AST. The &quot;tree&quot; exists only as a traversal of tokens with explicit <tt class="docutils literal"><span class="pre">ParLe</span></tt> and <tt class="docutils literal"><span class="pre">ParRi</span></tt> markers. This is unusual in compiler construction, but it keeps transforms fast, local, and extremely memory efficient.</p>
+
+<h2 id="why-explicit-parri-matters">Why explicit <tt class="docutils literal"><span class="pre">ParRi</span></tt> matters</h2><p>Keeping closing parentheses explicit is not busy-work; it is a mild form of proof that a traversal covered the whole structure. When you walk a token stream, you must consume every <tt class="docutils literal"><span class="pre">ParRi</span></tt> you encounter. If you forget to process or skip a subtree, your <tt class="docutils literal"><span class="pre">ParRi</span></tt> accounting breaks and the error surfaces immediately.</p>
+<p>In a node-based design, it is easy to accidentally skip a child like <tt class="docutils literal"><span class="pre">n.left</span></tt> or <tt class="docutils literal"><span class="pre">n.right</span></tt> and still produce a &quot;valid&quot; tree. The token stream model makes completeness visible: you either reach the expected <tt class="docutils literal"><span class="pre">ParRi</span></tt> or you do not. That property provides a small but practical correctness check for transformations.</p>
+<p>To the best of my knowledge, this style of compiler construction — treating the token stream (with explicit closing sentinels) as the primary representation and never materializing an AST — is uncommon, and I have not seen it described elsewhere.</p>
+
+<h2 id="text-editingcolon-flat-vs-nested-structures">Text editing: Flat vs nested structures</h2><p>Every programmer knows that text is easier to edit than structured data. Want to insert a statement between two others? Move the cursor between the statements and start typing. Want to wrap an expression in a function call? Add characters to both sides. Text editing is <em>local</em> — you modify bytes at a position without worrying about global invariants.</p>
+<p>It keeps text-like locality (emit tokens where you are) while preserving structure through explicit <tt class="docutils literal"><span class="pre">ParLe</span></tt>/<tt class="docutils literal"><span class="pre">ParRi</span></tt> sentinels. You can defer closure briefly during a transformation, but you still have to balance delimiters, so mistakes surface as soon as the stream no longer matches.</p>
+<p>This also avoids a common redundancy in tree-based pipelines: the traversal already encodes structure in its recursion, so materializing that same structure as mutable nodes is often unnecessary.</p>
+
+<h2 id="examplecolon-call-checking-needs-tandem-traversal">Example: call checking needs tandem traversal</h2><p>A more representative example is call checking in semantic analysis. You do not traverse one structure; you traverse at least two in tandem:</p>
+<ul class="simple"><li>the call's argument list from the source expression, and</li>
+<li>the routine's parameter/type-signature structure.</li>
+</ul>
+<p>Then you often traverse additional structures at the same time: explicit generic arguments, inferred type arguments, defaults, named-argument reordering, and possible converter insertions.</p>
+<p>In a tree-only design, this tends to become nested recursion over multiple node hierarchies. In Nimony's stream model, much of this can stay as coordinated linear cursor movement plus local rewrites. That is the practical win: fewer deep recursive walkers for the common &quot;match two evolving sequences&quot; problem.</p>
+
+<h2 id="helper-structures-on-demand">Helper structures on demand</h2><p>A common objection is: &quot;But what about symbol tables? Type environments? Don't you need data structures for those?&quot;</p>
+<p>Yes — and the token stream model handles this elegantly. <strong>Helper structures are built on demand for each pass and then discarded.</strong> They do not become part of the persistent representation.</p>
+<p>Consider the duplifier pass:</p>
+<pre class="listing"><span class="Keyword">var</span> <span class="Identifier">c</span> <span class="Operator">=</span> <span class="Identifier">Context</span><span class="Punctuation">(</span><span class="Identifier">lifter</span><span class="Punctuation">:</span> <span class="Identifier">lifter</span><span class="Punctuation">,</span> <span class="Identifier">typeCache</span><span class="Punctuation">:</span> <span class="Identifier">createTypeCache</span><span class="Punctuation">(</span><span class="Punctuation">)</span><span class="Punctuation">,</span>
+  <span class="Identifier">dest</span><span class="Punctuation">:</span> <span class="Identifier">createTokenBuf</span><span class="Punctuation">(</span><span class="DecNumber">400</span><span class="Punctuation">)</span><span class="Punctuation">)</span>
+<span class="Identifier">c</span><span class="Operator">.</span><span class="Identifier">typeCache</span><span class="Operator">.</span><span class="Identifier">openScope</span><span class="Punctuation">(</span><span class="Punctuation">)</span>
+<span class="Keyword">var</span> <span class="Identifier">n</span> <span class="Operator">=</span> <span class="Identifier">n</span>
+<span class="Identifier">tr</span><span class="Punctuation">(</span><span class="Identifier">c</span><span class="Punctuation">,</span> <span class="Identifier">n</span><span class="Punctuation">,</span> <span class="Identifier">WantNonOwner</span><span class="Punctuation">)</span>
+<span class="Comment"># ... pass completes, context is discarded ...</span></pre><p>The <tt class="docutils literal"><span class="pre">TypeCache</span></tt> exists only for this pass. It is built, used, and discarded. The next pass starts from the stream and creates its own view.</p>
+<p>This is a much healthier architecture than the typical compiler where the AST accumulates cruft over time — type annotations bolted onto nodes, symbol resolution baked in, various &quot;decorated&quot; intermediate forms. Each pass adds its own concerns to the tree, and eventually you have a bloated, multi-purpose data structure that serves everyone and no one well.</p>
+<p>In the token stream model, the data (token streams) and the algorithms (passes with their local state) are cleanly separated. <strong>The streams stay lean and uniform. The complexity lives in transient scaffolding that vanishes when the pass ends.</strong></p>
+<p>This also explains why random access patterns rarely matter. If you need indexed lookup into the program, you build an index for that pass. The cost is amortized over the work the pass does anyway, and you are not paying for structure you do not need.</p>
+
+<h2 id="key-takeaways">Key takeaways</h2><p>The token stream model is not just a space optimization; it is an architectural choice:</p>
+<ol class="simple"><li><strong>The stream is the source of truth.</strong> Modules persist as token streams. Everything else is derived.</li>
+<li><strong>Transformations are local.</strong> Emit at the current position and balance delimiters as you go, without tree surgery.</li>
+<li><strong>Helper structures are ephemeral.</strong> Build what you need for a pass, then discard it. The architecture stays simple because complexity does not accumulate.</li>
+<li><strong>Explicit sentinels provide safety.</strong> <tt class="docutils literal"><span class="pre">ParRi</span></tt> accounting shows quickly when a traversal went wrong.</li>
+</ol>
+<p>This combination — the freedom of text editing, the safety of structured representations, and the simplicity of transient auxiliary data — is, to the best of my knowledge, unexplored territory in compiler design. Nimony is a proof that it works. </p>
+
+
+
+
+<script>window.markdeepOptions = {mode: 'html'};</script>
+<script src="markdeep/markdeep.min.js"></script>
+</div>
+
+<small>Generated: 2026-03-19 13:50:26 UTC</small>
+</div>
+</body>
+</html>

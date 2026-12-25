@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+
+<title>Write tracking for Nim -- part 2</title>
+<link rel="stylesheet" href="style/blog.css?dummy=here3">
+
+<meta property="og:title" content="Write tracking for Nim -- part 2" />
+<meta property="og:site_name" content="Nim Programming Language Personal Blog" />
+<meta property="og:type" content="website" />
+
+</head>
+<body>
+<div class="document" id="container">
+
+<header>
+    <h1 class="title">Araq's Musings</h1>
+</header>
+
+
+<div id="main" role="main">
+  
+<h1 id="write-tracking-for-nim-minusminus-part-2">Write tracking for Nim -- part 2</h1><p><em>2020-08-27</em></p>
+<p>7 years ago I wrote how Nim would get <a class="reference external" href="https://nim-lang.org/araq/writetracking.html">&quot;write tracking&quot;</a> as an alternative to adding <tt class="docutils literal"><span class="pre">const</span></tt> to Nim's type system. This year it finally made it into Nim nightly! Since then the feature was reimplemented and all the details how it works did change.</p>
+<p>My special thanks go to <a class="reference external" href="https://github.com/Clyybber">Clyybber</a> who simplified my initial proposal (see <a class="reference external" href="https://github.com/nim-lang/RFCs/issues/234">https://github.com/nim-lang/RFCs/issues/234</a> ) so that this feature could be added to Nim without any new pragma at all! Quite an achievement.</p>
+
+<h2 id="status-quo">Status quo</h2><p>Nim already has a strong notion of immutability, every parameter that does not use the <tt class="docutils literal"><span class="pre">var T</span></tt> type modifier is immutable. In fact, Nim's parameter passing semantics continue to be one of my favorite features of the language and are a hidden gem. Nim gets the defaults exactly right. However, as usual pointers complicate matters. This code compiles without any warning:</p>
+<pre class="listing"><span class="Keyword">type</span>
+  <span class="Identifier">Node</span> <span class="Operator">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+    <span class="Identifier">data</span><span class="Punctuation">:</span> <span class="Identifier">string</span>
+    <span class="Identifier">next</span><span class="Punctuation">:</span> <span class="Identifier">Node</span>
+
+<span class="Keyword">func</span> <span class="Identifier">count</span><span class="Punctuation">(</span><span class="Identifier">n</span><span class="Punctuation">:</span> <span class="Identifier">Node</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">int</span> <span class="Operator">=</span>
+  <span class="Identifier">result</span> <span class="Operator">=</span> <span class="DecNumber">0</span>
+  <span class="Keyword">var</span> <span class="Identifier">it</span> <span class="Operator">=</span> <span class="Identifier">n</span>
+  <span class="Keyword">while</span> <span class="Identifier">it</span> <span class="Operator">!=</span> <span class="Keyword">nil</span><span class="Punctuation">:</span>
+    <span class="Identifier">inc</span> <span class="Identifier">result</span>
+    <span class="Identifier">it</span> <span class="Operator">=</span> <span class="Identifier">it</span><span class="Operator">.</span><span class="Identifier">next</span>
+  <span class="Comment"># nasty code here:</span>
+  <span class="Identifier">n</span><span class="Operator">.</span><span class="Identifier">data</span> <span class="Operator">=</span> <span class="StringLit">&quot;mutated!&quot;</span></pre><p>The reason is that while <tt class="docutils literal"><span class="pre">n</span></tt> itself is a parameter and immutable, <tt class="docutils literal"><span class="pre">n.data</span></tt> remains mutable due to the pointer indirection! This is sometimes called &quot;shallow immutability&quot;.</p>
+<p>As a reminder, the <tt class="docutils literal"><span class="pre">func x(args)</span></tt> notation is a shortcut for <tt class="docutils literal"><span class="pre">proc x(args) {.noSideEffect.}</span></tt>.</p>
+
+<h2 id="flawed-ideacolon-const-t">Flawed idea: const T</h2><p>The problem of adding <tt class="docutils literal"><span class="pre">const</span></tt> to a type system is that it's inconvenient. To see why, let us imagine that a <tt class="docutils literal"><span class="pre">const</span></tt> type modifier would be added to Nim. <tt class="docutils literal"><span class="pre">proc p(param: const T)</span></tt> then would mean that no location reachable from <tt class="docutils literal"><span class="pre">param</span></tt> is allowed to be mutated by <tt class="docutils literal"><span class="pre">p</span></tt>. This is sometimes called &quot;deep immutability&quot;.</p>
+<p>So far, so good:</p>
+<pre class="listing"><span class="Keyword">func</span> <span class="Identifier">p</span><span class="Punctuation">(</span><span class="Identifier">n</span><span class="Punctuation">:</span> <span class="Keyword">const</span> <span class="Identifier">Node</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Comment"># does not compile:</span>
+  <span class="Identifier">n</span><span class="Operator">.</span><span class="Identifier">data</span> <span class="Operator">=</span> <span class="StringLit">&quot;mutated!&quot;</span></pre><p>But our <tt class="docutils literal"><span class="pre">count</span></tt> example has a problem:</p>
+<pre class="listing"><span class="Keyword">type</span>
+  <span class="Identifier">Node</span> <span class="Operator">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+    <span class="Identifier">data</span><span class="Punctuation">:</span> <span class="Identifier">string</span>
+    <span class="Identifier">next</span><span class="Punctuation">:</span> <span class="Identifier">Node</span> <span class="Comment"># note: this is not 'const Node' as some operations</span>
+               <span class="Comment"># on singly linked lists really can mutate this field.</span>
+
+<span class="Keyword">func</span> <span class="Identifier">count</span><span class="Punctuation">(</span><span class="Identifier">n</span><span class="Punctuation">:</span> <span class="Keyword">const</span> <span class="Identifier">Node</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">int</span> <span class="Operator">=</span>
+  <span class="Identifier">result</span> <span class="Operator">=</span> <span class="DecNumber">0</span>
+  <span class="Keyword">var</span> <span class="Identifier">it</span><span class="Punctuation">:</span> <span class="Keyword">const</span> <span class="Identifier">Node</span> <span class="Operator">=</span> <span class="Identifier">n</span>
+  <span class="Keyword">while</span> <span class="Identifier">it</span> <span class="Operator">!=</span> <span class="Keyword">nil</span><span class="Punctuation">:</span>
+    <span class="Identifier">inc</span> <span class="Identifier">result</span>
+    <span class="Identifier">it</span> <span class="Operator">=</span> <span class="Identifier">it</span><span class="Operator">.</span><span class="Identifier">next</span>
+    <span class="Comment">#  ^ this would require an implicit conversion from 'Node' to 'const Node'!</span></pre><p>The type of the <tt class="docutils literal"><span class="pre">next</span></tt> field is <tt class="docutils literal"><span class="pre">Node</span></tt> and not <tt class="docutils literal"><span class="pre">const Node</span></tt> and so the naive iteration over a singly linked list does not work. Now you can argue that the iteration mechanism should be hidden inside an iterator anyway where we can also hide the dangerous looking but benign type conversion.</p>
+<p>Unfortunately there are many more examples where these type conversions would come up. In fact, for many simple operations like <tt class="docutils literal"><span class="pre">id</span></tt> or <tt class="docutils literal"><span class="pre">select</span></tt> what to use as the return type is problematic:</p>
+<pre class="listing"><span class="Keyword">func</span> <span class="Identifier">select</span><span class="Punctuation">(</span><span class="Identifier">cond</span><span class="Punctuation">:</span> <span class="Identifier">bool</span><span class="Punctuation">;</span> <span class="Identifier">a</span><span class="Punctuation">,</span> <span class="Identifier">b</span><span class="Punctuation">:</span> <span class="Keyword">const</span> <span class="Identifier">Node</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">Node</span> <span class="Operator">=</span>
+  <span class="Identifier">result</span> <span class="Operator">=</span> <span class="Keyword">if</span> <span class="Identifier">cond</span><span class="Punctuation">:</span> <span class="Identifier">a</span> <span class="Keyword">else</span><span class="Punctuation">:</span> <span class="Identifier">b</span>
+  <span class="Comment"># type mismatch: cannot convert from 'const Node' to 'Node'</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">mutate</span><span class="Punctuation">(</span><span class="Identifier">a</span><span class="Punctuation">,</span> <span class="Identifier">b</span><span class="Punctuation">:</span> <span class="Identifier">Node</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Keyword">let</span> <span class="Identifier">x</span> <span class="Operator">=</span> <span class="Identifier">select</span><span class="Punctuation">(</span><span class="Identifier">false</span><span class="Punctuation">,</span> <span class="Identifier">a</span><span class="Punctuation">,</span> <span class="Identifier">b</span><span class="Punctuation">)</span>
+  <span class="Identifier">x</span><span class="Operator">.</span><span class="Identifier">data</span> <span class="Operator">=</span> <span class="StringLit">&quot;mutated!&quot;</span></pre><p>Since this doesn't compile, let's try a different variant:</p>
+<pre class="listing"><span class="Keyword">func</span> <span class="Identifier">select</span><span class="Punctuation">(</span><span class="Identifier">cond</span><span class="Punctuation">:</span> <span class="Identifier">bool</span><span class="Punctuation">;</span> <span class="Identifier">a</span><span class="Punctuation">,</span> <span class="Identifier">b</span><span class="Punctuation">:</span> <span class="Keyword">const</span> <span class="Identifier">Node</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Keyword">const</span> <span class="Identifier">Node</span> <span class="Operator">=</span>
+  <span class="Identifier">result</span> <span class="Operator">=</span> <span class="Keyword">if</span> <span class="Identifier">cond</span><span class="Punctuation">:</span> <span class="Identifier">a</span> <span class="Keyword">else</span><span class="Punctuation">:</span> <span class="Identifier">b</span>
+
+<span class="Keyword">proc</span> <span class="Identifier">mutate</span><span class="Punctuation">(</span><span class="Identifier">a</span><span class="Punctuation">,</span> <span class="Identifier">b</span><span class="Punctuation">:</span> <span class="Identifier">Node</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Keyword">let</span> <span class="Identifier">x</span> <span class="Operator">=</span> <span class="Identifier">Node</span><span class="Punctuation">(</span><span class="Identifier">select</span><span class="Punctuation">(</span><span class="Identifier">false</span><span class="Punctuation">,</span> <span class="Identifier">a</span><span class="Punctuation">,</span> <span class="Identifier">b</span><span class="Punctuation">)</span><span class="Punctuation">)</span>
+  <span class="Comment">#        ^  convert back to a mutable node</span>
+  <span class="Identifier">x</span><span class="Operator">.</span><span class="Identifier">data</span> <span class="Operator">=</span> <span class="StringLit">&quot;mutated!&quot;</span></pre><p>The problem with this solution is that it shouldn't be <tt class="docutils literal"><span class="pre">select</span></tt>'s business to decide for me that the selected node cannot be mutated afterwards, that's the caller's choice to make. These problems are not unique to Nim, for instance in C++ you cannot pass a <tt class="docutils literal"><span class="pre">vector&lt;string&gt;</span></tt> to a <tt class="docutils literal"><span class="pre">vector&lt;const string&gt;</span></tt>.</p>
+
+<h2 id="ideacolon-mutation-is-an-effect">Idea: Mutation is an effect</h2><p>There is a better way to model deep immutability. What we really want to say is that <tt class="docutils literal"><span class="pre">select</span></tt> does not mutate any node passed to it, the dangerous pattern to watch out for is something like <tt class="docutils literal"><span class="pre">x.field = value</span></tt> or <tt class="docutils literal"><span class="pre">x[] = value</span></tt>, stores to the heap. (Here &quot;heap&quot; means the heap according to formal semantics, I'm not talking about the heap-vs-stack memory region that a typical language implementation uses.)</p>
+<p>If we attach an effect like <tt class="docutils literal"><span class="pre">storeEffect</span></tt> to patterns like <tt class="docutils literal"><span class="pre">param.field = value</span></tt> we can effectively communicate the dangerous operations via Nim's existing effect system. Now Clyybber's brilliant insight was that this effect can be incorporated into the existing <tt class="docutils literal"><span class="pre">noSideEffect</span></tt> effect! No new effect is required, we simply tweak the language definition!</p>
+<p><tt class="docutils literal"><span class="pre">noSideEffect</span></tt> in Nim means &quot;does not access a global or thread-local variable nor does it call a routine that does&quot;. We add another criterion to what it means to have a &quot;side effect&quot;:</p>
+<p>Mutating an object reachable from a parameter does count as a side effect.</p>
+<p>There is a new experimental mode written as <tt class="docutils literal"><span class="pre">{.experimental: &quot;strictFuncs&quot;.}</span></tt> to enable this stricter interpretation of what a &quot;side effect&quot; means.</p>
+<p>Here is how it looks in practice:</p>
+<pre class="listing"><span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">experimental</span><span class="Punctuation">:</span> <span class="StringLit">&quot;strictFuncs&quot;</span><span class="Operator">.</span><span class="Punctuation">}</span>
+
+<span class="Keyword">type</span>
+  <span class="Identifier">Node</span> <span class="Operator">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+    <span class="Identifier">data</span><span class="Punctuation">:</span> <span class="Identifier">string</span>
+    <span class="Identifier">next</span><span class="Punctuation">:</span> <span class="Identifier">Node</span>
+
+<span class="Keyword">func</span> <span class="Identifier">count</span><span class="Punctuation">(</span><span class="Identifier">n</span><span class="Punctuation">:</span> <span class="Identifier">Node</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">int</span> <span class="Operator">=</span>
+  <span class="Identifier">result</span> <span class="Operator">=</span> <span class="DecNumber">0</span>
+  <span class="Keyword">var</span> <span class="Identifier">it</span> <span class="Operator">=</span> <span class="Identifier">n</span>
+  <span class="Keyword">while</span> <span class="Identifier">it</span> <span class="Operator">!=</span> <span class="Keyword">nil</span><span class="Punctuation">:</span>
+    <span class="Identifier">inc</span> <span class="Identifier">result</span>
+    <span class="Identifier">it</span> <span class="Operator">=</span> <span class="Identifier">it</span><span class="Operator">.</span><span class="Identifier">next</span>
+  <span class="Comment"># does not compile anymore!</span>
+  <span class="Identifier">n</span><span class="Operator">.</span><span class="Identifier">data</span> <span class="Operator">=</span> <span class="StringLit">&quot;mutated!&quot;</span>
+  <span class="Comment">#  Error: 'count' can have side effects</span>
+  <span class="Comment"># an object reachable from 'n' is potentially mutated</span></pre><p>As usual, the devil is in the details. Any algorithm that we use should be smart enough to detect hidden mutations via local aliases:</p>
+<pre class="listing"><span class="Punctuation">{</span><span class="Operator">.</span><span class="Identifier">experimental</span><span class="Punctuation">:</span> <span class="StringLit">&quot;strictFuncs&quot;</span><span class="Operator">.</span><span class="Punctuation">}</span>
+
+<span class="Keyword">type</span>
+  <span class="Identifier">Node</span> <span class="Operator">=</span> <span class="Keyword">ref</span> <span class="Keyword">object</span>
+    <span class="Identifier">data</span><span class="Punctuation">:</span> <span class="Identifier">string</span>
+    <span class="Identifier">next</span><span class="Punctuation">:</span> <span class="Identifier">Node</span>
+
+<span class="Keyword">func</span> <span class="Identifier">p</span><span class="Punctuation">(</span><span class="Identifier">n</span><span class="Punctuation">:</span> <span class="Identifier">Node</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Keyword">let</span> <span class="Identifier">x</span> <span class="Operator">=</span> <span class="Identifier">n</span>
+  <span class="Keyword">let</span> <span class="Identifier">y</span> <span class="Operator">=</span> <span class="Identifier">x</span>
+  <span class="Identifier">y</span><span class="Operator">.</span><span class="Identifier">data</span> <span class="Operator">=</span> <span class="StringLit">&quot;mutated!&quot;</span></pre><p>And indeed the compiler is smart:</p>
+<pre class="listing"><span class="Keyword">func</span> <span class="Identifier">p</span><span class="Punctuation">(</span><span class="Identifier">n</span><span class="Punctuation">:</span> <span class="Identifier">Node</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Comment"># Error: 'p' can have side effects</span>
+  <span class="Comment"># an object reachable from 'n' is potentially mutated</span>
+  <span class="Keyword">let</span> <span class="Identifier">x</span> <span class="Operator">=</span> <span class="Identifier">n</span>
+  <span class="Keyword">let</span> <span class="Identifier">y</span> <span class="Operator">=</span> <span class="Identifier">x</span> <span class="Comment"># is the statement that connected the mutation to the parameter</span>
+  <span class="Identifier">y</span><span class="Operator">.</span><span class="Identifier">data</span> <span class="Operator">=</span> <span class="StringLit">&quot;mutated!&quot;</span> <span class="Comment">#  the mutation is here</span></pre><p>It is not fooled by function calls either:</p>
+<pre class="listing"><span class="Keyword">func</span> <span class="Identifier">id</span><span class="Punctuation">(</span><span class="Identifier">n</span><span class="Punctuation">:</span> <span class="Identifier">Node</span><span class="Punctuation">)</span><span class="Punctuation">:</span> <span class="Identifier">Node</span> <span class="Operator">=</span> <span class="Identifier">n</span>
+
+<span class="Keyword">func</span> <span class="Identifier">p</span><span class="Punctuation">(</span><span class="Identifier">n</span><span class="Punctuation">:</span> <span class="Identifier">Node</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Keyword">let</span> <span class="Identifier">x</span> <span class="Operator">=</span> <span class="Identifier">id</span> <span class="Identifier">n</span>
+  <span class="Keyword">let</span> <span class="Identifier">y</span> <span class="Operator">=</span> <span class="Identifier">id</span> <span class="Identifier">x</span>
+  <span class="Identifier">y</span><span class="Operator">.</span><span class="Identifier">data</span> <span class="Operator">=</span> <span class="StringLit">&quot;mutated!&quot;</span></pre><p>Internally the compiler constructs an abstract graph and looks for subgraphs that are both mutated and &quot;connected&quot; to an input parameter. The analysis does not depend on the control flow, two locations <tt class="docutils literal"><span class="pre">a</span></tt> and <tt class="docutils literal"><span class="pre">b</span></tt> are connected if there is a pattern like <tt class="docutils literal"><span class="pre">a = f(b)</span></tt> in the source code.</p>
+
+<h2 id="mutability-via-var">Mutability via var</h2><p>Some mutations remain to be allowed and do not count as a &quot;side&quot; effect:</p>
+<pre class="listing"><span class="Keyword">func</span> <span class="Identifier">add</span><span class="Operator">*</span><span class="Punctuation">[</span><span class="Identifier">T</span><span class="Punctuation">]</span><span class="Punctuation">(</span><span class="Identifier">s</span><span class="Punctuation">:</span> <span class="Keyword">var</span> <span class="Identifier">seq</span><span class="Punctuation">[</span><span class="Identifier">T</span><span class="Punctuation">]</span><span class="Punctuation">;</span> <span class="Identifier">x</span><span class="Punctuation">:</span> <span class="Identifier">sink</span> <span class="Identifier">T</span><span class="Punctuation">)</span> <span class="Operator">=</span>
+  <span class="Comment"># valid: mutates 's'.</span>
+  <span class="Keyword">let</span> <span class="Identifier">oldLen</span> <span class="Operator">=</span> <span class="Identifier">s</span><span class="Operator">.</span><span class="Identifier">len</span>
+  <span class="Identifier">setLen</span> <span class="Identifier">s</span><span class="Punctuation">,</span> <span class="Identifier">oldLen</span> <span class="Operator">+</span> <span class="DecNumber">1</span>
+  <span class="Identifier">s</span><span class="Punctuation">[</span><span class="Identifier">oldLen</span><span class="Punctuation">]</span> <span class="Operator">=</span> <span class="Identifier">x</span></pre><p>The idea here is that no matter what <tt class="docutils literal"><span class="pre">T</span></tt> is instantiated with, <tt class="docutils literal"><span class="pre">x</span></tt> should be deeply immutable, but the seq <tt class="docutils literal"><span class="pre">s</span></tt> is mutated. Mutations to <tt class="docutils literal"><span class="pre">var T</span></tt> parameters remain valid.</p>
+
+<h2 id="summary">Summary</h2><p>&quot;strict&quot; funcs are an answer to a long standing design question, fit Nim's existing design in a most natural way (&quot;hey, this is the definition of side effect that I always had in mind!&quot;) and can enable Nim's optimizer to be more effective.</p>
+<p>If you use Nim devel (1.3.x) this feature is already available to you and can be accessed via <tt class="docutils literal"><span class="pre">{.experimental: &quot;strictFuncs&quot;.}</span></tt> in your source code or via <tt class="docutils literal"><span class="pre">--experimental:strictFuncs</span></tt> on the command line. Please try it out and give us your feedback! </p>
+
+
+
+
+<script>window.markdeepOptions = {mode: 'html'};</script>
+<script src="markdeep/markdeep.min.js"></script>
+</div>
+
+<small>Generated: 2020-08-30 07:16:51 UTC</small>
+</div>
+</body>
+</html>
